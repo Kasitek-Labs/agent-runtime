@@ -1,0 +1,96 @@
+import { z } from "zod";
+import { taskStateSchema } from "./primitives";
+
+export const runtimeStreamEventSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("run.started"),
+    taskId: z.uuid(),
+    conversationId: z.uuid(),
+    state: taskStateSchema,
+    timestamp: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("turn.started"),
+    taskId: z.uuid(),
+    step: z.number().int().positive(),
+    timestamp: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("text.delta"),
+    taskId: z.uuid(),
+    step: z.number().int().positive(),
+    delta: z.string(),
+    timestamp: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("text.retracted"),
+    taskId: z.uuid(),
+    step: z.number().int().positive(),
+    reason: z.string(),
+    timestamp: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("tool.proposed"),
+    taskId: z.uuid(),
+    step: z.number().int().positive(),
+    operationId: z.string(),
+    toolName: z.string(),
+    arguments: z.record(z.string(), z.unknown()),
+    timestamp: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("tool.approval_required"),
+    taskId: z.uuid(),
+    reviewId: z.uuid(),
+    operationId: z.string(),
+    toolName: z.string(),
+    requestDigest: z.string(),
+    bindingDigest: z.string(),
+    arguments: z.record(z.string(), z.unknown()),
+    expiresAt: z.string(),
+    timestamp: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("tool.decided"),
+    taskId: z.uuid(),
+    reviewId: z.uuid(),
+    operationId: z.string(),
+    decision: z.enum(["approved", "rejected"]),
+    timestamp: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("tool.result"),
+    taskId: z.uuid(),
+    step: z.number().int().positive(),
+    operationId: z.string(),
+    toolName: z.string(),
+    ok: z.boolean(),
+    preview: z.string().optional(),
+    timestamp: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("turn.completed"),
+    taskId: z.uuid(),
+    step: z.number().int().positive(),
+    finishReason: z.string(),
+    timestamp: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("run.settled"),
+    taskId: z.uuid(),
+    state: taskStateSchema,
+    output: z.string().nullable(),
+    errorCode: z.string().nullable(),
+    timestamp: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("snapshot"),
+    taskId: z.uuid(),
+    state: taskStateSchema,
+    output: z.string().nullable(),
+    errorCode: z.string().nullable(),
+    updatedAt: z.string(),
+  }),
+]);
+
+export type RuntimeStreamEvent = z.infer<typeof runtimeStreamEventSchema>;

@@ -1,0 +1,92 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-agent_runtime}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-agent_runtime}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  restate:
+    image: docker.restate.dev/restatedev/restate:1.3
+    ports:
+      - "${RESTATE_INGRESS_PORT:-8080}:8080"
+      - "${RESTATE_ADMIN_PORT:-9070}:9070"
+    environment:
+      RESTATE_CLUSTER_NAME: kasitek-agent-runtime
+    volumes:
+      - restatedata:/restate-data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9070/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    command: ["sh", "-c", "node dist/composition/setup.js && node dist/composition/server.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      restate:
+        condition: service_healthy
+    ports:
+      - "${PORT:-4010}:4010"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 4010
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-agent_runtime}
+      RUNTIME_DB_SCHEMA: ${RUNTIME_DB_SCHEMA:-agents_runtime}
+      RESTATE_INGRESS_URL: http://restate:8080
+      RESTATE_ADMIN_URL: http://restate:9070
+      RUNTIME_MASTER_KEY: ${RUNTIME_MASTER_KEY:-dev-master-key-change-me-32bytes!!}
+      RUNTIME_BOOTSTRAP_API_KEY: ${RUNTIME_BOOTSTRAP_API_KEY:-rt_dev_bootstrap_key_change_me}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      ALLOW_PRIVATE_MODEL_ENDPOINTS: ${ALLOW_PRIVATE_MODEL_ENDPOINTS:-false}
+      DEFAULT_MODEL_PROVIDER: ${DEFAULT_MODEL_PROVIDER:-openai}
+      DEFAULT_MODEL_ID: ${DEFAULT_MODEL_ID:-gpt-4o-mini}
+      SANDBOX_DRIVER: ${SANDBOX_DRIVER:-local-container}
+
+  worker:
+    build: .
+    command: ["node", "dist/composition/worker.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      restate:
+        condition: service_healthy
+      api:
+        condition: service_started
+    ports:
+      - "${RESTATE_WORKER_PORT:-9080}:9080"
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-agent_runtime}
+      RUNTIME_DB_SCHEMA: ${RUNTIME_DB_SCHEMA:-agents_runtime}
+      RESTATE_INGRESS_URL: http://restate:8080
+      RESTATE_ADMIN_URL: http://restate:9070
+      RESTATE_WORKER_PORT: 9080
+      RESTATE_SERVICE_URL: http://worker:9080
+      RUNTIME_MASTER_KEY: ${RUNTIME_MASTER_KEY:-dev-master-key-change-me-32bytes!!}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      ALLOW_PRIVATE_MODEL_ENDPOINTS: ${ALLOW_PRIVATE_MODEL_ENDPOINTS:-false}
+      DEFAULT_MODEL_PROVIDER: ${DEFAULT_MODEL_PROVIDER:-openai}
+      DEFAULT_MODEL_ID: ${DEFAULT_MODEL_ID:-gpt-4o-mini}
+      SANDBOX_DRIVER: ${SANDBOX_DRIVER:-local-container}
+
+volumes:
+  pgdata:
+  restatedata:
