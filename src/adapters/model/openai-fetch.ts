@@ -9,6 +9,7 @@ import {
   type ModelResponse,
   type ToolCallRequest,
 } from "../../contracts/index.js";
+import { consumeSseDataLines } from "./sse.js";
 
 export interface OpenAICompatibleFetchOptions {
   apiKey: string;
@@ -223,19 +224,12 @@ export class OpenAICompatibleFetchAdapter implements ModelProviderPort {
     body: ReadableStream<Uint8Array>,
     onDelta: (delta: { type: "text.delta"; delta: string }) => void,
   ): Promise<ModelResponse> {
-    const reader = body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
     let content = "";
     let finishReasonRaw: string | null | undefined;
     let usage: WireCompletionResponse["usage"] | undefined;
     const toolAcc = new Map<number, { id: string; name: string; args: string }>();
 
-    const processLine = (line: string) => {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith("data:")) return;
-      const payload = trimmed.slice(5).trim();
-      if (payload === "[DONE]") return;
+    await consumeSseDataLines(body, (payload) => {
       const chunk = JSON.parse(payload) as WireStreamChunk;
       if (chunk.usage) usage = chunk.usage;
       const choice = chunk.choices?.[0];
@@ -261,30 +255,7 @@ export class OpenAICompatibleFetchAdapter implements ModelProviderPort {
           toolAcc.set(tc.index, entry);
         }
       }
-    };
-
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let nlIdx = buffer.indexOf("\n");
-        while (nlIdx !== -1) {
-          const line = buffer.slice(0, nlIdx);
-          buffer = buffer.slice(nlIdx + 1);
-          processLine(line);
-          nlIdx = buffer.indexOf("\n");
-        }
-      }
-      buffer += decoder.decode();
-      if (buffer.trim()) {
-        for (const line of buffer.split("\n")) {
-          processLine(line);
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    });
 
     const toolCalls: ToolCallRequest[] = [...toolAcc.entries()]
       .sort((a, b) => a[0] - b[0])
