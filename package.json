@@ -1,0 +1,63 @@
+{
+  "name": "kasitek-agent-runtime",
+  "version": "0.1.0",
+  "description": "Embeddable, zero-dependency ESM TypeScript runtime for executing AI agents with explicit contracts, policy/budget enforcement, and pluggable execution adapters.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Kasitek-Labs/kasitek-agent-runtime.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./contracts": {
+      "types": "./dist/contracts/index.d.ts",
+      "default": "./dist/contracts/index.js"
+    },
+    "./adapters/local": {
+      "types": "./dist/adapters/execution/local.d.ts",
+      "default": "./dist/adapters/execution/local.js"
+    },
+    "./adapters/replay": {
+      "types": "./dist/adapters/execution/replay.d.ts",
+      "default": "./dist/adapters/execution/replay.js"
+    },
+    "./adapters/scripted-model": {
+      "types": "./dist/adapters/model/scripted.d.ts",
+      "default": "./dist/adapters/model/scripted.js"
+    },
+    "./adapters/openai-fetch": {
+      "types": "./dist/adapters/model/openai-fetch.d.ts",
+      "default": "./dist/adapters/model/openai-fetch.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\" && tsc -p tsconfig.json",
+    "test": "vitest run",
+    "cli": "node examples/cli.mjs",
+    "bench": "node scripts/bench.mjs",
+    "pack:verify": "node scripts/verify-pack.mjs",
+    "verify": "pnpm check:boundaries && pnpm typecheck && pnpm build && pnpm test && pnpm pack:verify"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  },
+  "packageManager": "pnpm@10.30.1"
+}

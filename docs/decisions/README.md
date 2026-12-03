@@ -11,4 +11,9 @@ Use short numbered architecture decision records (ADRs). Status: proposed, accep
 - Consequences: benefits, costs, risks and migration implications.
 - Verification: tests, benchmark links and review criteria.
 
+## Accepted ADRs (v0.1)
+- [ADR 0001: Module boundaries and package shape](0001-module-boundaries-and-package-shape.md)
+- [ADR 0002: Provider ports, run state, and policy enforcement](0002-provider-ports-run-state-and-policy.md)
+- [ADR 0003: Execution adapter boundary and operation identity](0003-execution-adapter-and-operation-identity.md)
+
 [Documentation index](../README.md)
