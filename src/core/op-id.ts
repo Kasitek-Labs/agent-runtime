@@ -19,3 +19,11 @@ export function buildApprovalOpId(
 ): string {
   return `${runId}:t${turn}:approval:${actionIndex}:${callId}`;
 }
+
+export function buildSteerOpId(runId: string, turn: number, seq: number): string {
+  return `${runId}:t${turn}:steer:${seq}`;
+}
+
+export function buildChildRunOpId(runId: string, turn: number, seq: number): string {
+  return `${runId}:t${turn}:child:${seq}`;
+}

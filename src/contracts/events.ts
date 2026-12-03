@@ -58,6 +58,36 @@ export type RunEvent =
       isError: boolean;
     }
   | {
+      type: "run.steered";
+      runId: string;
+      turn: number;
+      message: string;
+      skippedCallIds: readonly string[];
+    }
+  | {
+      type: "run.followup_queued";
+      runId: string;
+      message: string;
+      queueLength: number;
+    }
+  | {
+      type: "context.compacted";
+      runId: string;
+      turn: number;
+      droppedTurns: number;
+      prunedToolOutputs: number;
+      tokensBefore: number;
+      tokensAfter: number;
+    }
+  | {
+      type: "run.delegated";
+      runId: string;
+      parentRunId: string;
+      childRunId: string;
+      childAgentId: string;
+      turn: number;
+    }
+  | {
       type: "run.waiting";
       runId: string;
       pendingApproval: PendingApproval;

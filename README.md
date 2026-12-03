@@ -18,6 +18,9 @@ An open-source, embeddable, zero-dependency ESM TypeScript library for executing
 - `kasitek-agent-runtime/adapters/replay` — `createReplayTestAdapter`
 - `kasitek-agent-runtime/adapters/scripted-model` — `createScriptedModelAdapter`
 - `kasitek-agent-runtime/adapters/openai-fetch` — `createOpenAICompatibleFetchAdapter`
+- `kasitek-agent-runtime/adapters/anthropic-fetch` — `createAnthropicFetchAdapter`
+- `kasitek-agent-runtime/adapters/memory` — `createInMemoryMemoryAdapter`, `createInMemoryKnowledgeAdapter`
+- `kasitek-agent-runtime/adapters/mcp` — `createMcpToolAdapter`
 
 ## Commands
 

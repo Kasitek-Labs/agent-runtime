@@ -3,17 +3,30 @@ import {
   RunCancelledError,
   type AgentDefinition,
   type ApprovalDecision,
+  type ChildRunRequest,
+  type DelegationPort,
   type ExecutionAdapter,
+  type ExecutionStrategy,
+  type KnowledgePort,
+  type MemoryPort,
   type ModelProviderPort,
   type RunEvent,
+  type RunHandle,
   type RunIdentity,
   type RunInput,
   type RunOutcome,
   type RunState,
+  type TelemetrySink,
 } from "../contracts/index.js";
-import { assertNotAborted } from "../policy/index.js";
+import {
+  assertNotAborted,
+  checkAccumulatedBudgets,
+  computeChildLimits,
+  narrowChildIdentity,
+} from "../policy/index.js";
 import { resumePendingApproval } from "./action-executor.js";
 import { runToolCallingLoop } from "./loop-strategy.js";
+import { buildChildRunOpId } from "./op-id.js";
 import {
   buildInitialMessages,
   createRunSession,
@@ -22,6 +35,7 @@ import {
   settleFailed,
   toErrorMessage,
   validateAgentDefinition,
+  type RunSession,
 } from "./run-context.js";
 
 export interface ExecuteRunParams {
@@ -30,47 +44,126 @@ export interface ExecuteRunParams {
   identity: RunIdentity;
   model: ModelProviderPort;
   executionAdapter: ExecutionAdapter;
+  memory?: MemoryPort;
+  knowledge?: KnowledgePort;
+  telemetry?: TelemetrySink;
+  strategy?: ExecutionStrategy;
   signal?: AbortSignal;
   onEvent?: (event: RunEvent) => void;
   resumeFromState?: RunState;
   approvalDecision?: ApprovalDecision;
 }
 
-export async function executeAgentRun(params: ExecuteRunParams): Promise<RunOutcome> {
-  const {
-    agent,
-    input,
-    identity,
-    model,
-    executionAdapter,
-    signal,
-    onEvent,
-    resumeFromState,
-    approvalDecision,
-  } = params;
+function linkSignals(parent: AbortSignal, child?: AbortSignal): AbortController {
+  const controller = new AbortController();
+  const forwardParent = () => controller.abort(parent.reason);
+  const forwardChild = () => controller.abort(child?.reason);
 
-  const runId = resumeFromState?.runId ?? input.runId ?? crypto.randomUUID();
-  const session = createRunSession({
-    runId,
-    agent,
-    identity,
-    model,
-    executionAdapter,
-    signal,
-    onEvent,
-    resumeFromState,
-  });
+  if (parent.aborted) {
+    forwardParent();
+  } else {
+    parent.addEventListener("abort", forwardParent, { once: true });
+  }
+  if (child) {
+    if (child.aborted) {
+      forwardChild();
+    } else {
+      child.addEventListener("abort", forwardChild, { once: true });
+    }
+  }
+  return controller;
+}
+
+function createParentDelegationPort(
+  session: RunSession,
+  params: ExecuteRunParams,
+): DelegationPort {
+  let childSeq = 0;
+
+  return {
+    async runChild(request: ChildRunRequest): Promise<RunOutcome> {
+      childSeq += 1;
+      const childRunId = buildChildRunOpId(
+        session.runId,
+        request.parentTurn,
+        childSeq,
+      );
+      const childIdentity = narrowChildIdentity(session.identity, request.identity.grants);
+      const childLimits = computeChildLimits(
+        session.agent.limits,
+        session.state.counters,
+        request.agent.limits,
+      );
+      const linked = linkSignals(session.signal, request.signal);
+
+      session.emit({
+        type: "run.delegated",
+        runId: session.runId,
+        parentRunId: session.runId,
+        childRunId,
+        childAgentId: request.agent.id,
+        turn: request.parentTurn,
+      });
+
+      const childOutcome = await session.executionAdapter.executeStep<RunOutcome>(
+        {
+          opId: childRunId,
+          runId: session.runId,
+          turn: request.parentTurn,
+          kind: "child-run",
+          stateSnapshot: structuredClone(session.state),
+        },
+        () =>
+          executeAgentRun({
+            agent: {
+              ...request.agent,
+              ...(childLimits ? { limits: childLimits } : {}),
+            },
+            input: {
+              ...request.input,
+              runId: childRunId,
+            },
+            identity: childIdentity,
+            model: params.model,
+            executionAdapter: params.executionAdapter,
+            memory: params.memory,
+            knowledge: params.knowledge,
+            telemetry: params.telemetry,
+            strategy: params.strategy,
+            signal: linked.signal,
+            onEvent: params.onEvent,
+          }),
+      );
+
+      // Roll child usage and cost into parent counters
+      session.state.counters.inputTokens += childOutcome.counters.inputTokens;
+      session.state.counters.outputTokens += childOutcome.counters.outputTokens;
+      session.state.counters.totalTokens += childOutcome.counters.totalTokens;
+      session.state.counters.cachedInputTokens += childOutcome.counters.cachedInputTokens;
+      session.state.counters.costUsd += childOutcome.counters.costUsd;
+
+      checkAccumulatedBudgets(session.state.counters, session.agent.limits);
+      return childOutcome;
+    },
+  };
+}
+
+async function driveSession(
+  session: RunSession,
+  params: ExecuteRunParams,
+): Promise<RunOutcome> {
+  const { agent, input, resumeFromState, approvalDecision, strategy } = params;
 
   try {
     session.emit({
       type: "run.started",
-      runId,
+      runId: session.runId,
       agentId: agent.id,
       timestampMs: Date.now(),
     });
 
     session.toolMap = validateAgentDefinition(agent);
-    assertNotAborted(signal);
+    assertNotAborted(session.signal);
 
     if (resumeFromState) {
       const suspended = await resumePendingApproval(session, approvalDecision);
@@ -78,18 +171,50 @@ export async function executeAgentRun(params: ExecuteRunParams): Promise<RunOutc
     } else {
       await setRunStatus(session, "Preparing");
       session.state.messages = buildInitialMessages(input);
-      assertNotAborted(signal);
+      assertNotAborted(session.signal);
       await setRunStatus(session, "BuildingContext");
     }
 
-    return await runToolCallingLoop(session);
+    return await runToolCallingLoop(session, strategy);
   } catch (err) {
     if (err instanceof ReplayCrashError) {
       throw err;
     }
-    if (err instanceof RunCancelledError || signal?.aborted) {
+    if (err instanceof RunCancelledError || session.signal.aborted) {
       return settleCancelled(session, toErrorMessage(err));
     }
     return settleFailed(session, err);
   }
+}
+
+export function startAgentRun(params: ExecuteRunParams): RunHandle {
+  const runId = params.resumeFromState?.runId ?? params.input.runId ?? crypto.randomUUID();
+  const session = createRunSession({
+    runId,
+    agent: params.agent,
+    identity: params.identity,
+    model: params.model,
+    executionAdapter: params.executionAdapter,
+    memory: params.memory,
+    knowledge: params.knowledge,
+    telemetry: params.telemetry,
+    signal: params.signal,
+    onEvent: params.onEvent,
+    resumeFromState: params.resumeFromState,
+  });
+  session.delegate = createParentDelegationPort(session, params);
+
+  const result = driveSession(session, params);
+
+  return {
+    runId,
+    result,
+    steer: (message: string) => session.steer(message),
+    followUp: (message: string) => session.followUp(message),
+    cancel: (reason?: string) => session.cancel(reason),
+  };
+}
+
+export async function executeAgentRun(params: ExecuteRunParams): Promise<RunOutcome> {
+  return startAgentRun(params).result;
 }

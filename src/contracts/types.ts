@@ -25,11 +25,59 @@ export interface RunIdentity {
 export interface RunLimits {
   maxTurns?: number;
   maxToolCalls?: number;
+  maxConcurrentTools?: number;
   maxInputTokens?: number;
   maxOutputTokens?: number;
   maxTotalTokens?: number;
   maxCostUsd?: number;
   contextMaxTokens?: number;
+}
+
+export interface CompactionConfig {
+  enabled?: boolean;
+  toolOutputMaxTokens?: number;
+  keepRecentTurns?: number;
+  summaryMaxTokens?: number;
+  summarizer?: (messages: readonly Message[]) => Promise<string> | string;
+}
+
+export interface MemoryEntry {
+  id: string;
+  runId?: string;
+  tenantId?: string;
+  principalId?: string;
+  key?: string;
+  content: string;
+  metadata?: JsonObject;
+  createdAtMs: number;
+}
+
+export interface MemoryQuery {
+  runId: string;
+  identity: RunIdentity;
+  queryText: string;
+  limit?: number;
+}
+
+export interface KnowledgeSnippet {
+  id: string;
+  source: string;
+  content: string;
+  score?: number;
+  metadata?: JsonObject;
+}
+
+export interface KnowledgeQuery {
+  runId: string;
+  identity: RunIdentity;
+  queryText: string;
+  limit?: number;
+}
+
+export interface RedactionConfig {
+  secrets?: readonly string[];
+  patterns?: readonly RegExp[];
+  replacement?: string;
 }
 
 export interface ModelConfig {
@@ -85,34 +133,4 @@ export interface RunInput {
   prompt?: string;
   messages?: readonly Message[];
   metadata?: JsonObject;
-}
-
-export interface ToolExecutionContext {
-  runId: string;
-  turn: number;
-  callId: string;
-  identity: RunIdentity;
-  signal: AbortSignal;
-}
-
-export interface ToolDefinition {
-  name: string;
-  description: string;
-  inputSchema: JsonSchema;
-  requiredGrants?: readonly string[];
-  requiresApproval?: boolean | ((args: JsonObject, identity: RunIdentity) => boolean);
-  execute(args: JsonObject, ctx: ToolExecutionContext): Promise<JsonValue>;
-}
-
-export type UnauthorizedToolMode = "deny-to-model" | "fail-run";
-
-export interface AgentDefinition {
-  id: string;
-  name?: string;
-  version?: string;
-  instructions: string;
-  model: ModelConfig;
-  tools?: readonly ToolDefinition[];
-  limits?: RunLimits;
-  unauthorizedToolMode?: UnauthorizedToolMode;
 }

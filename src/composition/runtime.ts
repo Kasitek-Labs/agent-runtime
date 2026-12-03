@@ -3,25 +3,41 @@ import type {
   AgentDefinition,
   ApprovalDecision,
   ExecutionAdapter,
+  ExecutionStrategy,
+  FollowUpResult,
+  KnowledgePort,
+  MemoryPort,
   ModelProviderPort,
   RunEvent,
+  RunHandle,
   RunIdentity,
   RunInput,
   RunOutcome,
   RunState,
+  RunStream,
+  SteerResult,
+  TelemetrySink,
 } from "../contracts/index.js";
-import { executeAgentRun } from "../core/index.js";
+import { executeAgentRun, startAgentRun } from "../core/index.js";
 
 export interface AgentRuntimeConfig {
   model: ModelProviderPort;
   executionAdapter?: ExecutionAdapter;
   defaultIdentity?: RunIdentity;
+  memory?: MemoryPort;
+  knowledge?: KnowledgePort;
+  telemetry?: TelemetrySink;
+  strategy?: ExecutionStrategy;
 }
 
 export interface RunOptions {
   identity?: RunIdentity;
   model?: ModelProviderPort;
   executionAdapter?: ExecutionAdapter;
+  memory?: MemoryPort;
+  knowledge?: KnowledgePort;
+  telemetry?: TelemetrySink;
+  strategy?: ExecutionStrategy;
   signal?: AbortSignal;
   onEvent?: (event: RunEvent) => void;
 }
@@ -30,22 +46,34 @@ export interface ResumeOptions extends RunOptions {
   approvalDecision?: ApprovalDecision;
 }
 
-export interface RunStream extends AsyncIterable<RunEvent> {
-  readonly result: Promise<RunOutcome>;
-}
-
 class AsyncEventStream implements RunStream {
   private readonly queue: RunEvent[] = [];
   private waiter: ((done: boolean) => void) | undefined;
   private finished = false;
+  private handle!: RunHandle;
+  readonly runId: string;
   readonly result: Promise<RunOutcome>;
 
-  constructor(executor: (emit: (event: RunEvent) => void) => Promise<RunOutcome>) {
-    this.result = executor((event) => {
+  constructor(factory: (emit: (event: RunEvent) => void) => RunHandle) {
+    this.handle = factory((event) => {
       this.push(event);
-    }).finally(() => {
+    });
+    this.runId = this.handle.runId;
+    this.result = this.handle.result.finally(() => {
       this.close();
     });
+  }
+
+  steer(message: string): Promise<SteerResult> {
+    return this.handle.steer(message);
+  }
+
+  followUp(message: string): Promise<FollowUpResult> {
+    return this.handle.followUp(message);
+  }
+
+  cancel(reason?: string): void {
+    this.handle.cancel(reason);
   }
 
   private push(event: RunEvent): void {
@@ -91,33 +119,53 @@ export class AgentRuntime {
   private readonly defaultModel: ModelProviderPort;
   private readonly defaultExecutionAdapter: ExecutionAdapter;
   private readonly defaultIdentity: RunIdentity;
+  private readonly defaultMemory?: MemoryPort;
+  private readonly defaultKnowledge?: KnowledgePort;
+  private readonly defaultTelemetry?: TelemetrySink;
+  private readonly defaultStrategy?: ExecutionStrategy;
 
   constructor(config: AgentRuntimeConfig) {
     this.defaultModel = config.model;
     this.defaultExecutionAdapter = config.executionAdapter ?? new LocalExecutionAdapter();
     this.defaultIdentity = config.defaultIdentity ?? DEFAULT_IDENTITY;
+    this.defaultMemory = config.memory;
+    this.defaultKnowledge = config.knowledge;
+    this.defaultTelemetry = config.telemetry;
+    this.defaultStrategy = config.strategy;
   }
 
-  run(agent: AgentDefinition, input: RunInput, options: RunOptions = {}): Promise<RunOutcome> {
-    return executeAgentRun({
+  start(agent: AgentDefinition, input: RunInput, options: RunOptions = {}): RunHandle {
+    return startAgentRun({
       agent,
       input,
       identity: options.identity ?? this.defaultIdentity,
       model: options.model ?? this.defaultModel,
       executionAdapter: options.executionAdapter ?? this.defaultExecutionAdapter,
+      memory: options.memory ?? this.defaultMemory,
+      knowledge: options.knowledge ?? this.defaultKnowledge,
+      telemetry: options.telemetry ?? this.defaultTelemetry,
+      strategy: options.strategy ?? this.defaultStrategy,
       signal: options.signal,
       onEvent: options.onEvent,
     });
   }
 
+  run(agent: AgentDefinition, input: RunInput, options: RunOptions = {}): Promise<RunOutcome> {
+    return this.start(agent, input, options).result;
+  }
+
   stream(agent: AgentDefinition, input: RunInput, options: RunOptions = {}): RunStream {
     return new AsyncEventStream((emit) =>
-      executeAgentRun({
+      startAgentRun({
         agent,
         input,
         identity: options.identity ?? this.defaultIdentity,
         model: options.model ?? this.defaultModel,
         executionAdapter: options.executionAdapter ?? this.defaultExecutionAdapter,
+        memory: options.memory ?? this.defaultMemory,
+        knowledge: options.knowledge ?? this.defaultKnowledge,
+        telemetry: options.telemetry ?? this.defaultTelemetry,
+        strategy: options.strategy ?? this.defaultStrategy,
         signal: options.signal,
         onEvent: (event) => {
           emit(event);
@@ -138,6 +186,10 @@ export class AgentRuntime {
       identity: options.identity ?? this.defaultIdentity,
       model: options.model ?? this.defaultModel,
       executionAdapter: options.executionAdapter ?? this.defaultExecutionAdapter,
+      memory: options.memory ?? this.defaultMemory,
+      knowledge: options.knowledge ?? this.defaultKnowledge,
+      telemetry: options.telemetry ?? this.defaultTelemetry,
+      strategy: options.strategy ?? this.defaultStrategy,
       signal: options.signal,
       onEvent: options.onEvent,
       resumeFromState: state,
@@ -155,12 +207,9 @@ export function runAgent(
   input: RunInput,
   config: AgentRuntimeConfig & RunOptions,
 ): Promise<RunOutcome> {
-  const runtime = createAgentRuntime({
-    model: config.model,
-    executionAdapter: config.executionAdapter,
-    defaultIdentity: config.identity ?? config.defaultIdentity,
-  });
+  const runtime = createAgentRuntime(config);
   return runtime.run(agent, input, {
+    identity: config.identity,
     signal: config.signal,
     onEvent: config.onEvent,
   });
@@ -171,12 +220,9 @@ export function streamAgent(
   input: RunInput,
   config: AgentRuntimeConfig & RunOptions,
 ): RunStream {
-  const runtime = createAgentRuntime({
-    model: config.model,
-    executionAdapter: config.executionAdapter,
-    defaultIdentity: config.identity ?? config.defaultIdentity,
-  });
+  const runtime = createAgentRuntime(config);
   return runtime.stream(agent, input, {
+    identity: config.identity,
     signal: config.signal,
     onEvent: config.onEvent,
   });
