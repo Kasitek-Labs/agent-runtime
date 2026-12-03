@@ -81,6 +81,7 @@ export interface RedactionConfig {
 }
 
 export interface ModelConfig {
+  provider?: string;
   model: string;
   temperature?: number;
   maxOutputTokens?: number;

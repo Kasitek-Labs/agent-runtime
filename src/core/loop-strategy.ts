@@ -127,6 +127,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
         () =>
           model.generate(
             {
+              ...(agent.model.provider !== undefined ? { provider: agent.model.provider } : {}),
               model: agent.model.model,
               systemInstructions: assembled.systemInstructions,
               messages: assembled.messages,

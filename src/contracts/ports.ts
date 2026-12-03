@@ -59,6 +59,7 @@ export interface ToolSchemaEntry {
 }
 
 export interface ModelRequest {
+  provider?: string;
   model: string;
   systemInstructions: string;
   messages: readonly Message[];

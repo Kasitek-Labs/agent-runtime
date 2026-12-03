@@ -12,8 +12,15 @@ import {
 import { consumeSseDataLines } from "./sse.js";
 
 export interface OpenAICompatibleFetchOptions {
-  apiKey: string;
+  apiKey?: string;
+  apiKeyOptional?: boolean;
   baseUrl?: string;
+  chatCompletionsPath?: string;
+  queryParams?: Record<string, string>;
+  authHeader?: string;
+  authScheme?: string;
+  includeUsageInStream?: boolean;
+  maxTokensField?: "max_tokens" | "max_completion_tokens";
   headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
 }
@@ -36,7 +43,14 @@ interface WireToolCallDelta {
   function?: { name?: string; arguments?: string };
 }
 
+interface WireErrorObject {
+  message?: string;
+  code?: string | number;
+  type?: string;
+}
+
 interface WireCompletionResponse {
+  error?: WireErrorObject;
   choices?: Array<{
     message?: {
       content?: string | null;
@@ -56,6 +70,7 @@ interface WireCompletionResponse {
 }
 
 interface WireStreamChunk {
+  error?: WireErrorObject;
   choices?: Array<{
     delta?: {
       content?: string | null;
@@ -64,6 +79,15 @@ interface WireStreamChunk {
     finish_reason?: string | null;
   }>;
   usage?: WireCompletionResponse["usage"];
+}
+
+function throwWireError(err: WireErrorObject): never {
+  const codeNum = typeof err.code === "number" ? err.code : Number(err.code);
+  const msg = err.message ?? "Model provider returned an error payload";
+  if (codeNum === 429 || (Number.isFinite(codeNum) && codeNum >= 500) || err.type === "rate_limit_error") {
+    throw new RetryableOperationError(msg, { code: err.code, type: err.type });
+  }
+  throw new TerminalRunError(msg, { code: err.code, type: err.type });
 }
 
 function toWireMessages(systemInstructions: string, messages: readonly Message[]): WireMessage[] {
@@ -117,17 +141,41 @@ export class OpenAICompatibleFetchAdapter implements ModelProviderPort {
   readonly id = "openai-compatible-fetch";
   private readonly apiKey: string;
   private readonly baseUrl: string;
+  private readonly chatCompletionsPath: string;
+  private readonly queryParams?: Record<string, string>;
+  private readonly authHeader: string;
+  private readonly authScheme: string;
+  private readonly includeUsageInStream: boolean;
+  private readonly maxTokensField: "max_tokens" | "max_completion_tokens";
   private readonly headers: Record<string, string>;
   private readonly fetchFn: typeof fetch;
 
   constructor(options: OpenAICompatibleFetchOptions) {
-    if (!options.apiKey) {
+    if (!options.apiKey && !options.apiKeyOptional) {
       throw new TerminalRunError("OpenAICompatibleFetchAdapter requires a non-empty apiKey");
     }
-    this.apiKey = options.apiKey;
+    this.apiKey = options.apiKey ?? "";
     this.baseUrl = (options.baseUrl ?? "https://api.openai.com/v1").replace(/\/+$/, "");
+    this.chatCompletionsPath = options.chatCompletionsPath ?? "/chat/completions";
+    this.queryParams = options.queryParams;
+    this.authHeader = options.authHeader ?? "authorization";
+    this.authScheme = options.authScheme ?? "Bearer";
+    this.includeUsageInStream = options.includeUsageInStream ?? true;
+    this.maxTokensField = options.maxTokensField ?? "max_tokens";
     this.headers = options.headers ?? {};
     this.fetchFn = options.fetchImpl ?? fetch;
+  }
+
+  private buildUrl(): string {
+    const path = this.chatCompletionsPath.startsWith("/")
+      ? this.chatCompletionsPath
+      : `/${this.chatCompletionsPath}`;
+    const base = `${this.baseUrl}${path}`;
+    if (!this.queryParams || Object.keys(this.queryParams).length === 0) {
+      return base;
+    }
+    const qs = new URLSearchParams(this.queryParams).toString();
+    return `${base}${base.includes("?") ? "&" : "?"}${qs}`;
   }
 
   async generate(
@@ -140,7 +188,7 @@ export class OpenAICompatibleFetchAdapter implements ModelProviderPort {
       messages: toWireMessages(request.systemInstructions, request.messages),
       stream: streaming,
     };
-    if (streaming) {
+    if (streaming && this.includeUsageInStream) {
       body.stream_options = { include_usage: true };
     }
     if (request.tools.length > 0) {
@@ -154,17 +202,23 @@ export class OpenAICompatibleFetchAdapter implements ModelProviderPort {
       }));
     }
     if (request.temperature !== undefined) body.temperature = request.temperature;
-    if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens;
+    if (request.maxOutputTokens !== undefined) {
+      body[this.maxTokensField] = request.maxOutputTokens;
+    }
+
+    const reqHeaders: Record<string, string> = {
+      "content-type": "application/json",
+      ...this.headers,
+    };
+    if (this.apiKey) {
+      reqHeaders[this.authHeader] = this.authScheme ? `${this.authScheme} ${this.apiKey}` : this.apiKey;
+    }
 
     let response: Response;
     try {
-      response = await this.fetchFn(`${this.baseUrl}/chat/completions`, {
+      response = await this.fetchFn(this.buildUrl(), {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${this.apiKey}`,
-          ...this.headers,
-        },
+        headers: reqHeaders,
         body: JSON.stringify(body),
         signal: options?.signal,
       });
@@ -191,6 +245,7 @@ export class OpenAICompatibleFetchAdapter implements ModelProviderPort {
 
     if (!streaming) {
       const data = (await response.json()) as WireCompletionResponse;
+      if (data.error) throwWireError(data.error);
       const choice = data.choices?.[0];
       const msg = choice?.message;
       const toolCalls: ToolCallRequest[] = (msg?.tool_calls ?? []).map((tc, idx) => ({
@@ -231,6 +286,7 @@ export class OpenAICompatibleFetchAdapter implements ModelProviderPort {
 
     await consumeSseDataLines(body, (payload) => {
       const chunk = JSON.parse(payload) as WireStreamChunk;
+      if (chunk.error) throwWireError(chunk.error);
       if (chunk.usage) usage = chunk.usage;
       const choice = chunk.choices?.[0];
       if (!choice) return;
@@ -245,7 +301,7 @@ export class OpenAICompatibleFetchAdapter implements ModelProviderPort {
       if (delta?.tool_calls) {
         for (const tc of delta.tool_calls) {
           const entry = toolAcc.get(tc.index) ?? {
-            id: tc.id ?? `call_${tc.index}`,
+            id: tc.id || `call_${tc.index}`,
             name: "",
             args: "",
           };
