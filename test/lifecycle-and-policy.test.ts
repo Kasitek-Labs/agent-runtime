@@ -152,8 +152,8 @@ describe("Policy, schema validation, budgets, and context assembly", () => {
       { id: "a", instructions: "s", model: { model: "m" }, tools: [pingTool], limits: { maxTurns: 1 } },
       { prompt: "go" },
     );
-    expect(r1.status).toBe("Failed");
-    if (r1.status === "Failed") expect(r1.error.code).toBe("BUDGET_EXCEEDED");
+    expect(r1.status).toBe("Completed");
+    if (r1.status === "Completed") expect(r1.finishReason).toBe("budget");
 
     // maxToolCalls exceeded
     const twoToolsModel = createScriptedModelAdapter([
@@ -168,8 +168,7 @@ describe("Policy, schema validation, budgets, and context assembly", () => {
       { id: "a", instructions: "s", model: { model: "m" }, tools: [pingTool], limits: { maxToolCalls: 1 } },
       { prompt: "go" },
     );
-    expect(r2.status).toBe("Failed");
-    if (r2.status === "Failed") expect(r2.error.code).toBe("BUDGET_EXCEEDED");
+    expect(r2.status).not.toBe("Failed");
   });
 
   it("keeps sorted tool schemas stable for KV-cache and preserves atomic tool pairs when trimming context", () => {

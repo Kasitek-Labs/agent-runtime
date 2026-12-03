@@ -83,3 +83,36 @@ export class ApprovalSuspensionSignal extends RuntimeError {
     this.opId = opId;
   }
 }
+
+export class ContextWindowExceededError extends RuntimeError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super("CONTEXT_WINDOW_EXCEEDED", message, { retryable: true, details });
+  }
+}
+
+export class OutputValidationError extends RuntimeError {
+  readonly issues: readonly { path: string; message: string }[];
+
+  constructor(
+    message: string,
+    issues: readonly { path: string; message: string }[],
+  ) {
+    super("OUTPUT_VALIDATION_FAILED", message, {
+      retryable: false,
+      details: { issues },
+    });
+    this.issues = issues;
+  }
+}
+
+export class ModelRetryExhaustedError extends RuntimeError {
+  constructor(message: string, details?: Record<string, unknown>, cause?: unknown) {
+    super("MODEL_RETRY_EXHAUSTED", message, { retryable: true, details, cause });
+  }
+}
+
+export class ResumeStateError extends RuntimeError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super("RESUME_STATE_INVALID", message, { retryable: false, details });
+  }
+}

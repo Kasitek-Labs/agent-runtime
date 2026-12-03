@@ -14,6 +14,13 @@ export interface JsonSchema {
   maxLength?: number;
   minimum?: number;
   maximum?: number;
+  oneOf?: readonly JsonSchema[];
+  anyOf?: readonly JsonSchema[];
+  allOf?: readonly JsonSchema[];
+  $ref?: string;
+  $defs?: Record<string, JsonSchema>;
+  pattern?: string;
+  format?: string;
 }
 
 export interface RunIdentity {
@@ -22,17 +29,93 @@ export interface RunIdentity {
   grants: readonly string[];
 }
 
+export interface ModelPricing {
+  inputPerMillionUsd?: number;
+  outputPerMillionUsd?: number;
+  cachedInputPerMillionUsd?: number;
+}
+
+export interface ModelCapabilities {
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  supportsTools?: boolean;
+  supportsParallelToolCalls?: boolean;
+  supportsStructuredOutput?: boolean;
+  supportsPromptCaching?: boolean;
+}
+
+export interface RetryConfig {
+  maxAttempts?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  retryOn?: readonly string[];
+}
+
+export interface ModelFallback {
+  provider?: string;
+  model: string;
+}
+
 export interface RunLimits {
   maxTurns?: number;
   maxToolCalls?: number;
   maxConcurrentTools?: number;
+  maxDurationMs?: number;
+  wrapUpAtRemainingTurns?: number;
   maxInputTokens?: number;
   maxOutputTokens?: number;
   maxTotalTokens?: number;
   maxCostUsd?: number;
+  /** @deprecated Use AgentDefinition.context.contextWindow or context.overrideTokens. */
   contextMaxTokens?: number;
 }
 
+/**
+ * Commercial budget. The server owns the product decision; the runtime emits a
+ * control-plane outcome instead of a user-facing error.
+ */
+export interface CommercialBudget {
+  maxInputTokens?: number;
+  maxOutputTokens?: number;
+  maxTotalTokens?: number;
+  maxCostUsd?: number;
+  onExhausted?: "wrap-up" | "pause" | "end" | "auto-continue";
+  autoContinueMax?: number;
+  autoContinueTurns?: number;
+  autoContinueToolCalls?: number;
+  autoContinueTokens?: number;
+  autoContinueCostUsd?: number;
+}
+
+export interface ContextPolicy {
+  /** Override the model capability value. */
+  contextWindow?: number;
+  /** Absolute override for constrained hosts. Takes precedence over ratios. */
+  overrideTokens?: number;
+  compactAtRatio?: number; // default 0.80 of usable
+  backgroundAtRatio?: number; // default 0.65 of usable
+  hardCapRatio?: number; // default 0.95 of usable
+  postCompactTargetRatio?: number; // default 0.55 of usable
+  reserveOutputTokens?: number | "auto";
+  costWindowCap?: number;
+  maxToolResultTokens?: number;
+  keepRecentTurns?: number;
+  summaryMaxTokens?: number;
+  toolOutputMaxTokens?: number;
+  summarizer?: (
+    messages: readonly Message[],
+    context: CompactionSummarizerContext,
+  ) => Promise<string> | string;
+}
+
+export interface CompactionSummarizerContext {
+  runId: string;
+  turn: number;
+  fromMessageId: string;
+  toMessageId: string;
+}
+
+/** @deprecated Use ContextPolicy. Kept for v0.1 compatibility. */
 export interface CompactionConfig {
   enabled?: boolean;
   toolOutputMaxTokens?: number;
@@ -41,11 +124,47 @@ export interface CompactionConfig {
   summarizer?: (messages: readonly Message[]) => Promise<string> | string;
 }
 
+export interface RetrievalConfig {
+  memory?: {
+    enabled?: boolean;
+    limit?: number;
+    scope?: MemoryScope;
+    required?: boolean;
+  };
+  knowledge?: {
+    enabled?: boolean;
+    limit?: number;
+    filter?: JsonObject;
+    required?: boolean;
+  };
+  /** Defaults to once-per-input. */
+  mode?: "once-per-input" | "every-turn";
+  rewriteQuery?: (
+    query: string,
+    context: { runId: string; identity: RunIdentity },
+  ) => Promise<string> | string;
+  rerank?: (
+    snippets: readonly KnowledgeSnippet[],
+    context: { runId: string; queryText: string; identity: RunIdentity },
+  ) => Promise<readonly KnowledgeSnippet[]> | readonly KnowledgeSnippet[];
+}
+
+export type MemoryScope = "run" | "thread" | "principal";
+export type MemoryWritePolicy = "none" | "final-output" | "explicit";
+
+export interface MemoryPolicy {
+  writePolicy?: MemoryWritePolicy;
+  defaultScope?: MemoryScope;
+  maxEntryTokens?: number;
+}
+
 export interface MemoryEntry {
   id: string;
   runId?: string;
+  threadId?: string;
   tenantId?: string;
   principalId?: string;
+  scope?: MemoryScope;
   key?: string;
   content: string;
   metadata?: JsonObject;
@@ -54,14 +173,19 @@ export interface MemoryEntry {
 
 export interface MemoryQuery {
   runId: string;
+  threadId?: string;
   identity: RunIdentity;
   queryText: string;
+  scope?: MemoryScope;
   limit?: number;
+  filter?: JsonObject;
 }
 
 export interface KnowledgeSnippet {
   id: string;
   source: string;
+  title?: string;
+  uri?: string;
   content: string;
   score?: number;
   metadata?: JsonObject;
@@ -69,9 +193,39 @@ export interface KnowledgeSnippet {
 
 export interface KnowledgeQuery {
   runId: string;
+  threadId?: string;
   identity: RunIdentity;
   queryText: string;
   limit?: number;
+  filter?: JsonObject;
+}
+
+export interface ContextEnrichment {
+  id: string;
+  forMessageId: string;
+  queryText: string;
+  memory: readonly MemoryEntry[];
+  knowledge: readonly KnowledgeSnippet[];
+  createdAtMs: number;
+  estimatedTokens: number;
+}
+
+export interface Citation {
+  id: string;
+  source: string;
+  title?: string;
+  uri?: string;
+  score?: number;
+}
+
+export interface CompactionRecord {
+  summary: string;
+  fromMessageId: string;
+  toMessageId: string;
+  sourceHash: string;
+  tokens: number;
+  strategy: "deterministic" | "custom";
+  createdAtTurn: number;
 }
 
 export interface RedactionConfig {
@@ -85,6 +239,13 @@ export interface ModelConfig {
   model: string;
   temperature?: number;
   maxOutputTokens?: number;
+  contextWindow?: number;
+  cachedContent?: string;
+  capabilities?: ModelCapabilities;
+  pricing?: ModelPricing;
+  timeoutMs?: number;
+  retry?: RetryConfig;
+  fallbacks?: readonly ModelFallback[];
 }
 
 export interface ToolCallRequest {
@@ -93,17 +254,42 @@ export interface ToolCallRequest {
   arguments: JsonObject;
 }
 
+export type MessagePart =
+  | { type: "text"; text: string }
+  | { type: "image"; url: string; mimeType?: string; alt?: string }
+  | { type: "file"; url: string; mimeType?: string; name?: string }
+  | { type: "reasoning"; text: string }
+  | { type: "tool-call"; callId: string; name: string; arguments: JsonObject }
+  | { type: "tool-result"; callId: string; name: string; content: JsonValue; isError?: boolean };
+
 export type Message =
   | {
-      role: "user";
+      id?: string;
+      role: "system";
       content: string;
+      parts?: readonly MessagePart[];
     }
   | {
+      id?: string;
+      role: "summary";
+      content: string;
+      parts?: readonly MessagePart[];
+    }
+  | {
+      id?: string;
+      role: "user";
+      content: string;
+      parts?: readonly MessagePart[];
+    }
+  | {
+      id?: string;
       role: "assistant";
       content: string;
+      parts?: readonly MessagePart[];
       toolCalls?: readonly ToolCallRequest[];
     }
   | {
+      id?: string;
       role: "tool";
       callId: string;
       toolName: string;
@@ -131,7 +317,16 @@ export interface RunCounters {
 
 export interface RunInput {
   runId?: string;
+  threadId?: string;
   prompt?: string;
   messages?: readonly Message[];
   metadata?: JsonObject;
 }
+
+export type RunFinishReason =
+  | "stop"
+  | "budget"
+  | "max_tokens"
+  | "limit"
+  | "output_schema"
+  | "cancelled";

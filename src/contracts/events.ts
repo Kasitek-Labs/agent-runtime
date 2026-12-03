@@ -1,5 +1,29 @@
 import type { PendingApproval, RunState, RunStatus } from "./lifecycle.js";
-import type { JsonObject, JsonValue, RunCounters, UsageMetrics } from "./types.js";
+import type {
+  JsonObject,
+  JsonValue,
+  Citation,
+  RunCounters,
+  RunFinishReason,
+  ToolCallRequest,
+  UsageMetrics,
+} from "./types.js";
+
+export type PauseReason =
+  | "turn_limit"
+  | "token_limit"
+  | "cost_limit"
+  | "duration_limit"
+  | "approval";
+
+export type LimitReason =
+  | "turns"
+  | "tool_calls"
+  | "input_tokens"
+  | "output_tokens"
+  | "total_tokens"
+  | "cost"
+  | "duration";
 
 export type RunEvent =
   | {
@@ -21,10 +45,55 @@ export type RunEvent =
       turn: number;
     }
   | {
+      type: "step.started";
+      runId: string;
+      turn: number;
+      step: "context" | "model" | "tools";
+    }
+  | {
+      type: "step.completed";
+      runId: string;
+      turn: number;
+      step: "context" | "model" | "tools";
+    }
+  | {
+      type: "message.started";
+      runId: string;
+      turn: number;
+      messageId: string;
+      role: "assistant";
+    }
+  | {
+      type: "message.completed";
+      runId: string;
+      turn: number;
+      messageId: string;
+      role: "assistant";
+      content: string;
+      toolCalls: readonly ToolCallRequest[];
+    }
+  | {
       type: "text.delta";
       runId: string;
       turn: number;
+      messageId?: string;
       delta: string;
+    }
+  | {
+      type: "reasoning.delta";
+      runId: string;
+      turn: number;
+      messageId?: string;
+      delta: string;
+    }
+  | {
+      type: "tool_call.delta";
+      runId: string;
+      turn: number;
+      index: number;
+      callId?: string;
+      name?: string;
+      argumentsDelta?: string;
     }
   | {
       type: "turn.completed";
@@ -58,6 +127,34 @@ export type RunEvent =
       isError: boolean;
     }
   | {
+      type: "tool.truncated";
+      runId: string;
+      turn: number;
+      callId: string;
+      toolName: string;
+      originalLength: number;
+      previewLength: number;
+      artifactRef?: string;
+    }
+  | {
+      type: "tool.timed_out";
+      runId: string;
+      turn: number;
+      callId: string;
+      toolName: string;
+      timeoutMs: number;
+    }
+  | {
+      type: "tool.retried";
+      runId: string;
+      turn: number;
+      callId: string;
+      toolName: string;
+      attempt: number;
+      delayMs: number;
+      reason: string;
+    }
+  | {
       type: "run.steered";
       runId: string;
       turn: number;
@@ -67,6 +164,7 @@ export type RunEvent =
   | {
       type: "run.followup_queued";
       runId: string;
+      turn: number;
       message: string;
       queueLength: number;
     }
@@ -78,6 +176,99 @@ export type RunEvent =
       prunedToolOutputs: number;
       tokensBefore: number;
       tokensAfter: number;
+      summary: boolean;
+      truncated?: boolean;
+    }
+  | {
+      type: "context.usage";
+      runId: string;
+      turn: number;
+      contextWindow: number;
+      usableTokens: number;
+      estimatedInputTokens: number;
+      usageRatio: number;
+      trigger: "none" | "background" | "compact" | "hard_cap";
+    }
+  | {
+      type: "context.retrieval_failed";
+      runId: string;
+      turn: number;
+      messageId: string;
+      reason: string;
+      required: boolean;
+    }
+  | {
+      type: "context.retrieval";
+      runId: string;
+      turn: number;
+      enrichmentId: string;
+      messageId: string;
+      memoryCount: number;
+      knowledgeCount: number;
+      estimatedTokens: number;
+    }
+  | {
+      type: "run.limit_approaching";
+      runId: string;
+      turn: number;
+      reason: LimitReason;
+      remaining: number;
+      internal?: true;
+    }
+  | {
+      type: "run.wrapup_started";
+      runId: string;
+      turn: number;
+      reason: LimitReason;
+      internal?: true;
+    }
+  | {
+      type: "run.paused";
+      runId: string;
+      turn: number;
+      reason: PauseReason;
+      counters: RunCounters;
+      internal?: true;
+    }
+  | {
+      type: "memory.written";
+      runId: string;
+      turn: number;
+      id: string;
+      scope: "run" | "thread" | "principal";
+      key?: string;
+    }
+  | {
+      type: "run.auto_continued";
+      runId: string;
+      turn: number;
+      reason: string;
+      count: number;
+      extension: number;
+      internal?: true;
+    }
+  | {
+      type: "run.retried";
+      runId: string;
+      turn: number;
+      attempt: number;
+      delayMs: number;
+      reason: string;
+    }
+  | {
+      type: "run.fallback";
+      runId: string;
+      turn: number;
+      fromModel: string;
+      toModel: string;
+      reason: string;
+    }
+  | {
+      type: "output.invalid";
+      runId: string;
+      turn: number;
+      attempt: number;
+      issues: readonly { path: string; message: string }[];
     }
   | {
       type: "run.delegated";
@@ -96,7 +287,9 @@ export type RunEvent =
       type: "run.completed";
       runId: string;
       output: string;
+      finishReason: RunFinishReason;
       counters: RunCounters;
+      citations?: readonly Citation[];
     }
   | {
       type: "run.failed";
@@ -117,7 +310,17 @@ export type RunOutcome =
       status: "Completed";
       runId: string;
       output: string;
+      finishReason: RunFinishReason;
       counters: RunCounters;
+      citations?: readonly Citation[];
+      state: RunState;
+    }
+  | {
+      status: "Paused";
+      runId: string;
+      reason: PauseReason;
+      counters: RunCounters;
+      internal: true;
       state: RunState;
     }
   | {

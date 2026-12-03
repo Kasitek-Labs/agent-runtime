@@ -55,9 +55,9 @@ describe("Context compaction, MemoryPort, and KnowledgePort", () => {
     expect(prepared.compactionStats.compacted).toBe(true);
     expect(prepared.compactionStats.tokensAfter).toBeLessThan(prepared.compactionStats.tokensBefore);
     expect(prepared.tools.map((t) => t.name)).toEqual(["alpha", "zeta"]);
-    expect(prepared.messages[0]?.role).toBe("user");
+    expect(prepared.messages[0]?.role).toBe("summary");
     expect(String(prepared.messages[0]?.content)).toContain("[Compacted earlier context]");
-    expect(prepared.messages[prepared.messages.length - 1]).toEqual({
+    expect(prepared.messages[prepared.messages.length - 1]).toMatchObject({
       role: "user",
       content: "Latest question: what next?",
     });

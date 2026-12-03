@@ -27,3 +27,15 @@ export function buildSteerOpId(runId: string, turn: number, seq: number): string
 export function buildChildRunOpId(runId: string, turn: number, seq: number): string {
   return `${runId}:t${turn}:child:${seq}`;
 }
+
+export function buildRetrievalOpId(
+  runId: string,
+  messageId: string,
+  queryHash: string,
+): string {
+  return `${runId}:retrieval:${messageId}:${queryHash}`;
+}
+
+export function buildOutputOpId(runId: string, turn: number, attempt: number): string {
+  return `${runId}:t${turn}:output:${attempt}`;
+}

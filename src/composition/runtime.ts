@@ -28,6 +28,7 @@ export interface AgentRuntimeConfig {
   knowledge?: KnowledgePort;
   telemetry?: TelemetrySink;
   strategy?: ExecutionStrategy;
+  deps?: unknown;
 }
 
 export interface RunOptions {
@@ -38,6 +39,7 @@ export interface RunOptions {
   knowledge?: KnowledgePort;
   telemetry?: TelemetrySink;
   strategy?: ExecutionStrategy;
+  deps?: unknown;
   signal?: AbortSignal;
   onEvent?: (event: RunEvent) => void;
 }
@@ -123,6 +125,7 @@ export class AgentRuntime {
   private readonly defaultKnowledge?: KnowledgePort;
   private readonly defaultTelemetry?: TelemetrySink;
   private readonly defaultStrategy?: ExecutionStrategy;
+  private readonly defaultDeps?: unknown;
 
   constructor(config: AgentRuntimeConfig) {
     this.defaultModel = config.model;
@@ -132,6 +135,7 @@ export class AgentRuntime {
     this.defaultKnowledge = config.knowledge;
     this.defaultTelemetry = config.telemetry;
     this.defaultStrategy = config.strategy;
+    this.defaultDeps = config.deps;
   }
 
   start(agent: AgentDefinition, input: RunInput, options: RunOptions = {}): RunHandle {
@@ -145,6 +149,7 @@ export class AgentRuntime {
       knowledge: options.knowledge ?? this.defaultKnowledge,
       telemetry: options.telemetry ?? this.defaultTelemetry,
       strategy: options.strategy ?? this.defaultStrategy,
+      deps: options.deps ?? this.defaultDeps,
       signal: options.signal,
       onEvent: options.onEvent,
     });
@@ -166,6 +171,7 @@ export class AgentRuntime {
         knowledge: options.knowledge ?? this.defaultKnowledge,
         telemetry: options.telemetry ?? this.defaultTelemetry,
         strategy: options.strategy ?? this.defaultStrategy,
+        deps: options.deps ?? this.defaultDeps,
         signal: options.signal,
         onEvent: (event) => {
           emit(event);
@@ -190,6 +196,7 @@ export class AgentRuntime {
       knowledge: options.knowledge ?? this.defaultKnowledge,
       telemetry: options.telemetry ?? this.defaultTelemetry,
       strategy: options.strategy ?? this.defaultStrategy,
+      deps: options.deps ?? this.defaultDeps,
       signal: options.signal,
       onEvent: options.onEvent,
       resumeFromState: state,
@@ -210,6 +217,7 @@ export function runAgent(
   const runtime = createAgentRuntime(config);
   return runtime.run(agent, input, {
     identity: config.identity,
+    deps: config.deps,
     signal: config.signal,
     onEvent: config.onEvent,
   });
@@ -223,6 +231,7 @@ export function streamAgent(
   const runtime = createAgentRuntime(config);
   return runtime.stream(agent, input, {
     identity: config.identity,
+    deps: config.deps,
     signal: config.signal,
     onEvent: config.onEvent,
   });

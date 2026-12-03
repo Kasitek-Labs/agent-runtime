@@ -77,6 +77,15 @@ export class ScriptedModelAdapter implements ModelProviderPort {
     }
 
     const toolCalls = turn.toolCalls ? structuredClone(turn.toolCalls) : [];
+    for (let index = 0; index < toolCalls.length; index += 1) {
+      const toolCall = toolCalls[index]!;
+      options?.onToolCallDelta?.({
+        index,
+        callId: toolCall.callId,
+        name: toolCall.name,
+        argumentsDelta: JSON.stringify(toolCall.arguments),
+      });
+    }
     const finishReason =
       turn.finishReason ?? (toolCalls.length > 0 ? "tool_calls" : "stop");
     const inputTokens = turn.usage?.inputTokens ?? 20;

@@ -2,7 +2,7 @@
 
 An open-source, embeddable, zero-dependency ESM TypeScript library for executing AI agents with explicit contracts, KV-cache-friendly context assembly, policy/budget enforcement, and pluggable local or replay/durable execution adapters.
 
-> Status: **v0.1** (Slice 0 & Drop 1 implemented). Targets Node.js `>=24` and Bun using standard Web APIs in core (`fetch`, `AbortSignal`, `crypto`, `AsyncIterable`).
+> Status: **v0.2** (context lifecycle and budget hardening implemented). Targets Node.js `>=24` and Bun using standard Web APIs in core (`fetch`, `AbortSignal`, `crypto`, `AsyncIterable`).
 
 ## Scope & Boundaries
 
@@ -24,6 +24,19 @@ An open-source, embeddable, zero-dependency ESM TypeScript library for executing
 - `kasitek-agent-runtime/adapters/providers` — `createMultiProviderModelAdapter` (25+ presets + custom provider router)
 - `kasitek-agent-runtime/adapters/memory` — `createInMemoryMemoryAdapter`, `createInMemoryKnowledgeAdapter`
 - `kasitek-agent-runtime/adapters/mcp` — `createMcpToolAdapter`
+- `createKnowledgeSearchTool` / `createRememberTool` — first-class agentic RAG and explicit memory tools
+- `resolveContextPolicy` — model-derived context budget and compaction thresholds
+- `kasitek-agent-runtime/adapters/telemetry` — `createOpenTelemetrySink` for host-supplied OTel tracers
+
+## Context and budget defaults
+
+- Context window comes from model capabilities; the host can override it.
+- Compaction is always on when a window is known.
+- Background compaction at **65%** of usable context; synchronous compaction at **80%**; hard cap at **95%**; post-compaction target at **55%**.
+- Output reserve is `max(model.maxOutputTokens, 10% of window, 4096)`, capped below the window.
+- Tool results are capped at `min(12K tokens, 10% of usable context)`.
+- Safety defaults: `maxTurns=50`, `maxToolCalls=200`, `maxDurationMs=30m`.
+- Soft limits wrap up or return a control-plane `Paused` outcome; they do not surface as `BUDGET_EXCEEDED`.
 
 ## Commands
 
@@ -31,6 +44,7 @@ An open-source, embeddable, zero-dependency ESM TypeScript library for executing
 pnpm verify           # check:boundaries + typecheck + build + test + pack:verify
 pnpm cli              # run standalone example (scripted, or live with OPENAI_API_KEY)
 pnpm bench            # run cold-start, sequential, and concurrent micro-benchmarks
+pnpm bench:context    # run the 1M-token context assembly/compaction benchmark
 ```
 
 ## Documentation

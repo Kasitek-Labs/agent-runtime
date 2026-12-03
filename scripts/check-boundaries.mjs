@@ -12,7 +12,7 @@ const ALLOWED_LAYER_DEPS = {
   core: new Set(["core", "contracts", "context", "policy"]),
   adapters: new Set(["adapters", "contracts"]),
   composition: new Set(["composition", "contracts", "core", "context", "policy", "adapters"]),
-  root: new Set(["root", "contracts", "composition", "core", "policy", "adapters"]),
+  root: new Set(["root", "contracts", "composition", "core", "context", "policy", "adapters"]),
 };
 
 const FORBIDDEN_GLOBALS = [/\bBun\s*\./g, /\bprocess\.versions\.node\b/g];

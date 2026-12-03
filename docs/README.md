@@ -18,6 +18,7 @@ Start with system context and component architecture, then the execution flow an
 - [Execution flow](execution/execution-flow.md)
 - [Request journey](execution/sequence.md)
 - [Context and data flow](execution/context.md)
+- [Event stream protocol](execution/event-stream.md)
 - [Run lifecycle](execution/lifecycle.md)
 - [Concurrency and recovery](execution/concurrency-recovery.md)
 

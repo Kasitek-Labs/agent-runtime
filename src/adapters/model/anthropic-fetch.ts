@@ -25,6 +25,7 @@ export interface AnthropicFetchOptions {
 
 type AnthropicContentBlock =
   | { type: "text"; text: string }
+  | { type: "image"; source: { type: "url"; url: string } }
   | { type: "tool_use"; id: string; name: string; input: JsonObject }
   | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
 
@@ -66,8 +67,19 @@ interface AnthropicSseEvent {
 function toAnthropicMessages(messages: readonly Message[]): AnthropicWireMessage[] {
   const out: AnthropicWireMessage[] = [];
   for (const msg of messages) {
-    if (msg.role === "user") {
-      out.push({ role: "user", content: msg.content });
+    if (msg.role === "tool") {
+      const resultBlock: AnthropicContentBlock = {
+        type: "tool_result",
+        tool_use_id: msg.callId,
+        content: typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content),
+        ...(msg.isError ? { is_error: true } : {}),
+      };
+      const prev = out[out.length - 1];
+      if (prev && prev.role === "user" && Array.isArray(prev.content)) {
+        prev.content.push(resultBlock);
+      } else {
+        out.push({ role: "user", content: [resultBlock] });
+      }
     } else if (msg.role === "assistant") {
       const blocks: AnthropicContentBlock[] = [];
       if (msg.content) {
@@ -82,18 +94,25 @@ function toAnthropicMessages(messages: readonly Message[]): AnthropicWireMessage
         });
       }
       out.push({ role: "assistant", content: blocks.length > 0 ? blocks : "" });
+    } else if (msg.role === "system") {
+      out.push({ role: "user", content: `System context:\n${msg.content}` });
+    } else if (msg.role === "summary") {
+      out.push({ role: "user", content: `Conversation summary:\n${msg.content}` });
     } else {
-      const resultBlock: AnthropicContentBlock = {
-        type: "tool_result",
-        tool_use_id: msg.callId,
-        content: typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content),
-        ...(msg.isError ? { is_error: true } : {}),
-      };
-      const prev = out[out.length - 1];
-      if (prev && prev.role === "user" && Array.isArray(prev.content)) {
-        prev.content.push(resultBlock);
+      const parts = msg.parts ?? [];
+      const hasMedia = parts.some((part) => part.type === "image" || part.type === "file");
+      if (hasMedia) {
+        const blocks: AnthropicContentBlock[] = [];
+        if (msg.content) blocks.push({ type: "text", text: msg.content });
+        for (const part of parts) {
+          if (part.type === "text") blocks.push({ type: "text", text: part.text });
+          else if (part.type === "image" || part.type === "file") {
+            blocks.push({ type: "image", source: { type: "url", url: part.url } });
+          }
+        }
+        out.push({ role: "user", content: blocks });
       } else {
-        out.push({ role: "user", content: [resultBlock] });
+        out.push({ role: "user", content: msg.content });
       }
     }
   }
@@ -152,19 +171,37 @@ export class AnthropicFetchAdapter implements ModelProviderPort {
     options?: ModelGenerateOptions,
   ): Promise<ModelResponse> {
     const streaming = typeof options?.onDelta === "function";
+    const systemText =
+      request.responseFormat
+        ? `${request.systemInstructions}\n\nRespond with JSON that matches this schema:\n${JSON.stringify(request.responseFormat.schema)}`
+        : request.systemInstructions;
     const body: Record<string, unknown> = {
       model: request.model,
-      system: request.systemInstructions,
+      system:
+        request.cache === false || systemText.length === 0
+          ? systemText
+          : [{ type: "text", text: systemText, cache_control: { type: "ephemeral" } }],
       messages: toAnthropicMessages(request.messages),
       max_tokens: request.maxOutputTokens ?? 1024,
       stream: streaming,
     };
     if (request.temperature !== undefined) body.temperature = request.temperature;
+    if (request.toolChoice !== undefined) {
+      body.tool_choice =
+        request.toolChoice === "none"
+          ? { type: "none" }
+          : request.toolChoice === "required"
+            ? { type: "any" }
+            : { type: "auto" };
+    }
     if (request.tools.length > 0) {
-      body.tools = request.tools.map((tool) => ({
+      body.tools = request.tools.map((tool, index) => ({
         name: tool.name,
         description: tool.description,
         input_schema: tool.inputSchema,
+        ...(request.cache !== false && index === request.tools.length - 1
+          ? { cache_control: { type: "ephemeral" } }
+          : {}),
       }));
     }
 
@@ -268,6 +305,11 @@ export class AnthropicFetchAdapter implements ModelProviderPort {
             name: ev.content_block.name ?? "",
             argsJson: "",
           });
+          options.onToolCallDelta?.({
+            index: ev.index,
+            ...(ev.content_block.id !== undefined ? { callId: ev.content_block.id } : {}),
+            ...(ev.content_block.name !== undefined ? { name: ev.content_block.name } : {}),
+          });
         }
       } else if (ev.type === "content_block_delta" && ev.delta) {
         if (ev.delta.type === "text_delta" && ev.delta.text) {
@@ -276,6 +318,10 @@ export class AnthropicFetchAdapter implements ModelProviderPort {
         } else if (ev.delta.type === "input_json_delta" && ev.delta.partial_json && ev.index !== undefined) {
           const entry = toolAcc.get(ev.index);
           if (entry) entry.argsJson += ev.delta.partial_json;
+          options.onToolCallDelta?.({
+            index: ev.index,
+            argumentsDelta: ev.delta.partial_json,
+          });
         }
       } else if (ev.type === "message_delta") {
         if (ev.delta?.stop_reason !== undefined) stopReason = ev.delta.stop_reason;

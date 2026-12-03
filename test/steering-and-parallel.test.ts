@@ -85,7 +85,7 @@ describe("Mid-run steering, follow-up queue, and bounded parallel tool execution
     const secondCallMsgs = model.calls[1]?.messages ?? [];
     const toolMsgs = secondCallMsgs.filter((m) => m.role === "tool");
     expect(toolMsgs.map((m) => (m.role === "tool" ? m.callId : ""))).toEqual(["call-a", "call-b"]);
-    expect(secondCallMsgs[secondCallMsgs.length - 1]).toEqual({
+    expect(secondCallMsgs[secondCallMsgs.length - 1]).toMatchObject({
       role: "user",
       content: "Skip step two and summarize immediately.",
     });

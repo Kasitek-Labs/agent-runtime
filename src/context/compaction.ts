@@ -1,8 +1,14 @@
 import type {
+  AgentDefinition,
   CompactionConfig,
+  CompactionRecord,
+  ContextEnrichment,
+  ContextPolicy,
+  ExecutionAdapter,
   KnowledgePort,
   MemoryPort,
   Message,
+  ModelCapabilities,
   RunIdentity,
   RunLimits,
   ToolDefinition,
@@ -11,9 +17,21 @@ import {
   assembleContext,
   estimateMessageTokens,
   estimateTextTokens,
+  estimateToolSchemaTokens,
+  groupAtomicTurns,
+  insertBeforeMessageId,
+  isRealTurnBoundary,
   normalizeSortedToolSchemas,
   type AssembledContext,
 } from "./context-engine.js";
+import {
+  enrichmentToMessage,
+  resolveContextEnrichment,
+} from "./enrichment.js";
+import {
+  resolveContextPolicy,
+  type ResolvedContextPolicy,
+} from "./policy.js";
 
 export interface CompactionStats {
   compacted: boolean;
@@ -21,65 +39,85 @@ export interface CompactionStats {
   prunedToolOutputs: number;
   tokensBefore: number;
   tokensAfter: number;
+  summary: boolean;
+  truncated: boolean;
+  trigger: ContextTrigger;
+  contextWindow?: number;
+  usableTokens?: number;
+  usageRatio?: number;
 }
+
+export type ContextTrigger = "none" | "background" | "compact" | "hard_cap";
 
 export interface PreparedContext extends AssembledContext {
   compactionStats: CompactionStats;
+  policy: ResolvedContextPolicy;
+  compaction?: CompactionRecord;
 }
 
-function groupAtomicTurns(messages: readonly Message[]): Message[][] {
-  const groups: Message[][] = [];
-  let i = 0;
-  while (i < messages.length) {
-    const msg = messages[i]!;
-    if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
-      const group: Message[] = [structuredClone(msg)];
-      const expectedIds = new Set(msg.toolCalls.map((tc) => tc.callId));
-      let j = i + 1;
-      while (j < messages.length) {
-        const next = messages[j]!;
-        if (next.role === "tool" && expectedIds.has(next.callId)) {
-          group.push(structuredClone(next));
-          j += 1;
-        } else {
-          break;
-        }
-      }
-      groups.push(group);
-      i = j;
-    } else {
-      groups.push([structuredClone(msg)]);
-      i += 1;
-    }
+function hashString(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
   }
-  return groups;
+  return (hash >>> 0).toString(16);
 }
 
-function defaultSummarizeMessages(evicted: readonly Message[], maxTokens: number): string {
+function ensureMessageIds(messages: readonly Message[]): Message[] {
+  return messages.map((message, index) => {
+    if (message.id) return structuredClone(message);
+    const clone = structuredClone(message);
+    clone.id = `msg_${hashString(`${index}:${message.role}:${JSON.stringify(message)}`)}`;
+    return clone;
+  });
+}
+
+function messageTokens(message: Message): number {
+  return estimateMessageTokens(message);
+}
+
+function groupTokens(group: readonly Message[]): number {
+  return group.reduce((sum, message) => sum + messageTokens(message), 0);
+}
+
+function defaultSummarizeMessages(
+  evicted: readonly Message[],
+  maxTokens: number,
+  previousSummary?: string,
+): string {
   const lines: string[] = [];
+  if (previousSummary) {
+    lines.push(`Earlier summary: ${previousSummary}`);
+  }
   for (const msg of evicted) {
-    if (msg.role === "user") {
-      lines.push(`User: ${msg.content.slice(0, 120)}`);
+    if (msg.role === "user" || msg.role === "system") {
+      lines.push(`User: ${msg.content.slice(0, 300)}`);
+    } else if (msg.role === "summary") {
+      lines.push(`Summary: ${msg.content.slice(0, 300)}`);
     } else if (msg.role === "assistant") {
       const tools = msg.toolCalls?.map((t) => t.name).join(", ");
-      const snippet = msg.content ? msg.content.slice(0, 120) : tools ? `called [${tools}]` : "";
+      const snippet = msg.content ? msg.content.slice(0, 300) : tools ? `called [${tools}]` : "";
       if (snippet) lines.push(`Assistant: ${snippet}`);
-    } else {
+    } else if (msg.role === "tool") {
       const raw = typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content);
-      lines.push(`Tool(${msg.toolName}): ${raw.slice(0, 100)}`);
+      lines.push(`Tool(${msg.toolName}): ${raw.slice(0, 200)}`);
     }
   }
-  const maxChars = Math.max(80, maxTokens * 4);
+  const maxChars = Math.max(120, maxTokens * 4);
   const body = `[Compacted earlier context]\n${lines.join("\n")}`;
   return body.length > maxChars ? `${body.slice(0, maxChars - 3)}...` : body;
 }
 
-function pruneToolMessage(msg: Message, maxToolTokens: number): { message: Message; pruned: boolean } {
+function pruneToolMessage(
+  msg: Message,
+  maxToolTokens: number,
+): { message: Message; pruned: boolean } {
   if (msg.role !== "tool") return { message: msg, pruned: false };
-  const currentTokens = estimateMessageTokens(msg);
+  const currentTokens = messageTokens(msg);
   if (currentTokens <= maxToolTokens) return { message: msg, pruned: false };
   const raw = typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content);
-  const keepChars = Math.max(32, maxToolTokens * 3);
+  const keepChars = Math.max(64, maxToolTokens * 3);
   return {
     message: {
       ...msg,
@@ -93,148 +131,397 @@ function pruneToolMessage(msg: Message, maxToolTokens: number): { message: Messa
   };
 }
 
+function protectedGroupIndexes(groups: readonly Message[][], keepRecentTurns: number): Set<number> {
+  const protectedIdx = new Set<number>();
+  let turns = 0;
+  for (let idx = groups.length - 1; idx >= 0; idx -= 1) {
+    const group = groups[idx]!;
+    protectedIdx.add(idx);
+    if (isRealTurnBoundary(group)) {
+      turns += 1;
+      if (turns >= keepRecentTurns) break;
+    }
+  }
+  return protectedIdx;
+}
+
+async function applyCompaction(params: {
+  runId: string;
+  turn: number;
+  messages: readonly Message[];
+  prefixTokens: number;
+  policy: ResolvedContextPolicy;
+  limitTokens: number;
+  previous?: CompactionRecord;
+  executionAdapter?: ExecutionAdapter;
+}): Promise<{
+  messages: Message[];
+  droppedTurns: number;
+  prunedToolOutputs: number;
+  summary: boolean;
+  record?: CompactionRecord;
+  tokensAfterMessages: number;
+  truncated: boolean;
+}> {
+  const { policy, limitTokens } = params;
+  const groups = groupAtomicTurns(params.messages);
+  const protectedIdx = protectedGroupIndexes(groups, policy.keepRecentTurns);
+
+  let prunedToolOutputs = 0;
+  const workingGroups = groups.map((group, idx) => {
+    if (protectedIdx.has(idx)) return group;
+    return group.map((message) => {
+      const result = pruneToolMessage(message, policy.toolOutputMaxTokens);
+      if (result.pruned) prunedToolOutputs += 1;
+      return result.message;
+    });
+  });
+
+  const firstUserIndex = workingGroups.findIndex((group) =>
+    group.some((message) => message.role === "user"),
+  );
+  const pinnedFirstUser =
+    firstUserIndex >= 0
+      ? workingGroups[firstUserIndex]!.filter((message) => message.role === "user")
+      : [];
+
+  const totalWorking = workingGroups.reduce((sum, group) => sum + groupTokens(group), 0);
+  const budgetForMessages = Math.max(0, limitTokens - params.prefixTokens);
+
+  const evicted: Message[] = [];
+  let head = 0;
+  let droppedTurns = 0;
+  let remaining = totalWorking;
+
+  while (
+    remaining > budgetForMessages &&
+    head < workingGroups.length &&
+    !protectedIdx.has(head)
+  ) {
+    const group = workingGroups[head]!;
+    evicted.push(...group);
+    remaining -= groupTokens(group);
+    if (isRealTurnBoundary(group)) droppedTurns += 1;
+    head += 1;
+  }
+
+  const keptGroups = workingGroups.slice(head);
+  const keptMessages = keptGroups.flat();
+  let summaryText: string | Promise<string> | undefined;
+  let summary: boolean = false;
+  let truncated = false;
+  let summarizerFailed = false;
+  let record: CompactionRecord | undefined;
+
+  if (evicted.length > 0) {
+    const summaryBudget = policy.summaryMaxTokens;
+    const fromMessageId = evicted[0]?.id ?? "unknown";
+    const toMessageId = evicted[evicted.length - 1]?.id ?? "unknown";
+    const sourceHash = hashString(JSON.stringify(evicted));
+    const summarize = async (): Promise<string> => {
+      if (policy.summarizer) {
+        try {
+          return await policy.summarizer(evicted, {
+            runId: params.runId,
+            turn: params.turn,
+            fromMessageId,
+            toMessageId,
+          });
+        } catch {
+          summarizerFailed = true;
+        }
+      }
+      return defaultSummarizeMessages(evicted, summaryBudget, params.previous?.summary);
+    };
+
+    summaryText = params.executionAdapter
+      ? params.executionAdapter.executeStep(
+          {
+            opId: `compact:${params.runId}:${params.turn}:${fromMessageId}:${toMessageId}:${sourceHash}`,
+            runId: params.runId,
+            turn: params.turn,
+            kind: "compaction",
+          },
+          summarize,
+        )
+      : summarize();
+  }
+
+  const finalize = async (): Promise<{
+    messages: Message[];
+    droppedTurns: number;
+    prunedToolOutputs: number;
+    summary: boolean;
+    record?: CompactionRecord;
+    tokensAfterMessages: number;
+    truncated: boolean;
+  }> => {
+    const resolvedSummary = summaryText !== undefined ? await summaryText : undefined;
+    if (resolvedSummary !== undefined) {
+      summary = true;
+      record = {
+        summary: resolvedSummary,
+        fromMessageId: evicted[0]?.id ?? "unknown",
+        toMessageId: evicted[evicted.length - 1]?.id ?? "unknown",
+        sourceHash: hashString(JSON.stringify(evicted)),
+        tokens: estimateTextTokens(resolvedSummary),
+        strategy: policy.summarizer && !summarizerFailed ? "custom" : "deterministic",
+        createdAtTurn: params.turn,
+      };
+    }
+
+    const pinnedIds = new Set(pinnedFirstUser.map((message) => message.id));
+    const keptWithoutPinned = keptMessages.filter((message) => !pinnedIds.has(message.id));
+    const summaryMessage: Message | undefined =
+      resolvedSummary !== undefined
+        ? { id: `summary_${hashString(resolvedSummary)}`, role: "summary", content: resolvedSummary }
+        : undefined;
+
+    let output = [
+      ...(summaryMessage ? [summaryMessage] : []),
+      ...pinnedFirstUser,
+      ...keptWithoutPinned,
+    ];
+
+    // Hard cap: drop oldest unpinned groups, then truncate the largest remaining item.
+    let outputTokens = output.reduce((sum, message) => sum + messageTokens(message), 0);
+    const latestUserId = [...output].reverse().find((message) => message.role === "user")?.id;
+    const protectedIds = new Set<string>(
+      [
+        summaryMessage?.id,
+        ...pinnedFirstUser.map((message) => message.id),
+        latestUserId,
+      ].filter((id): id is string => id !== undefined),
+    );
+    while (outputTokens > budgetForMessages && output.length > 1) {
+      const dropIdx = output.findIndex((message) => !message.id || !protectedIds.has(message.id));
+      if (dropIdx === -1) break;
+      const [removed] = output.splice(dropIdx, 1);
+      if (removed) outputTokens -= messageTokens(removed);
+    }
+
+    for (let attempt = 0; attempt < 12 && outputTokens > budgetForMessages; attempt += 1) {
+      const largest = output
+        .map((message, index) => ({ message, index, tokens: messageTokens(message) }))
+        .sort((a, b) => b.tokens - a.tokens)[0];
+      if (!largest || largest.tokens <= 64) break;
+      truncated = true;
+      const raw =
+        largest.message.role === "tool"
+          ? typeof largest.message.content === "string"
+            ? largest.message.content
+            : JSON.stringify(largest.message.content)
+          : largest.message.content;
+      const keep = Math.max(64, Math.floor(raw.length / 2));
+      const preview = raw.slice(0, keep);
+      if (largest.message.role === "tool") {
+        output[largest.index] = {
+          ...largest.message,
+          content: { truncated: true, preview, originalLength: raw.length },
+        };
+      } else {
+        output[largest.index] = {
+          ...largest.message,
+          content: `${preview}[truncated]`,
+        };
+      }
+      outputTokens = output.reduce((sum, message) => sum + messageTokens(message), 0);
+    }
+
+    return {
+      messages: output,
+      droppedTurns,
+      prunedToolOutputs,
+      summary,
+      ...(record ? { record } : {}),
+      tokensAfterMessages: outputTokens,
+      truncated,
+    };
+  };
+
+  return await finalize();
+}
+
 export async function buildContextWithCompaction(params: {
   runId: string;
+  turn?: number;
   identity: RunIdentity;
   instructions: string;
   messages: readonly Message[];
   authorizedTools: readonly ToolDefinition[];
   limits?: RunLimits;
   compaction?: CompactionConfig;
+  context?: ContextPolicy;
+  agent?: AgentDefinition;
+  modelCapabilities?: ModelCapabilities;
   memory?: MemoryPort;
   knowledge?: KnowledgePort;
+  enrichment?: ContextEnrichment;
+  compactionRecord?: CompactionRecord;
+  executionAdapter?: ExecutionAdapter;
+  wrapUp?: boolean;
 }): Promise<PreparedContext> {
-  const baseMessages: Message[] = structuredClone([...params.messages]);
+  const turn = params.turn ?? 0;
+  const messages = ensureMessageIds(params.messages);
+  const policy = params.agent
+    ? resolveContextPolicy(params.agent, params.modelCapabilities)
+    : resolveContextPolicy(
+        {
+          id: "context-only",
+          instructions: params.instructions,
+          model: { model: "unknown" },
+          ...(params.context ? { context: params.context } : {}),
+          ...(params.compaction ? { compaction: params.compaction } : {}),
+          ...(params.limits ? { limits: params.limits } : {}),
+        },
+        params.modelCapabilities,
+      );
 
-  // Retrieve optional memory & knowledge snippets keyed by latest user prompt without mutating system prefix
-  const lastUser = [...baseMessages].reverse().find((m) => m.role === "user");
-  const queryText = lastUser?.role === "user" ? lastUser.content : "";
-
-  if (queryText && (params.memory || params.knowledge)) {
-    const sections: string[] = [];
-    if (params.memory) {
-      const memories = await params.memory.read({
+  let enrichment = params.enrichment;
+  if (!enrichment && (params.memory || params.knowledge)) {
+    const latestUser = [...messages].reverse().find((message): message is Extract<Message, { role: "user" }> => message.role === "user");
+    if (latestUser) {
+      enrichment = await resolveContextEnrichment({
         runId: params.runId,
+        ...(params.agent ? { retrieval: params.agent.retrieval } : {}),
         identity: params.identity,
-        queryText,
-        limit: 5,
-      });
-      if (memories.length > 0) {
-        sections.push(
-          "Relevant memory:\n" + memories.map((m) => `- ${m.key ? `${m.key}: ` : ""}${m.content}`).join("\n"),
-        );
-      }
-    }
-    if (params.knowledge) {
-      const snippets = await params.knowledge.retrieve({
-        runId: params.runId,
-        identity: params.identity,
-        queryText,
-        limit: 5,
-      });
-      if (snippets.length > 0) {
-        sections.push(
-          "Retrieved knowledge:\n" + snippets.map((s) => `- [${s.source}] ${s.content}`).join("\n"),
-        );
-      }
-    }
-    if (sections.length > 0) {
-      baseMessages.unshift({
-        role: "user",
-        content: `[Context Enrichment]\n${sections.join("\n\n")}`,
+        queryText: latestUser.content,
+        forMessageId: latestUser.id ?? "latest",
+        ...(params.memory ? { memory: params.memory } : {}),
+        ...(params.knowledge ? { knowledge: params.knowledge } : {}),
       });
     }
   }
 
-  const maxContextTokens = params.limits?.contextMaxTokens;
-  const compactionEnabled = Boolean(params.compaction && params.compaction.enabled !== false);
+  const enrichedMessages = enrichment
+    ? (() => {
+        const message = enrichmentToMessage(enrichment);
+        return message
+          ? insertBeforeMessageId(messages, enrichment.forMessageId, message)
+          : messages;
+      })()
+    : messages;
 
-  if (!compactionEnabled || maxContextTokens === undefined) {
-    const assembled = assembleContext({
-      instructions: params.instructions,
-      messages: baseMessages,
-      authorizedTools: params.authorizedTools,
-      limits: params.limits,
-    });
-    const rawTokens = baseMessages.reduce((s, m) => s + estimateMessageTokens(m), 0);
+  const instructions = params.wrapUp
+    ? `${params.instructions}\n\n[Budget notice] Wrap up now with the best answer you have. Do not call more tools.`
+    : params.instructions;
+
+  const tools = normalizeSortedToolSchemas(params.authorizedTools);
+  let workingMessages = enrichedMessages;
+  if (params.compactionRecord) {
+    const boundaryIndex = workingMessages.findIndex(
+      (message) => message.id === params.compactionRecord!.toMessageId,
+    );
+    if (boundaryIndex >= 0) {
+      workingMessages = [
+        {
+          id: `summary_${params.compactionRecord.sourceHash}`,
+          role: "summary",
+          content: params.compactionRecord.summary,
+        },
+        ...workingMessages.slice(boundaryIndex + 1),
+      ];
+    }
+  }
+  const prefixTokens = estimateTextTokens(instructions) + estimateToolSchemaTokens(tools);
+  const tokensBefore = workingMessages.reduce((sum, message) => sum + messageTokens(message), 0);
+  const totalInput = prefixTokens + tokensBefore;
+
+  const usable = policy.usableTokens;
+  if (usable === undefined) {
     return {
-      ...assembled,
+      systemInstructions: instructions,
+      tools,
+      messages: workingMessages,
+      estimatedInputTokens: totalInput,
       compactionStats: {
         compacted: false,
         droppedTurns: 0,
         prunedToolOutputs: 0,
-        tokensBefore: rawTokens,
-        tokensAfter: rawTokens,
+        tokensBefore,
+        tokensAfter: tokensBefore,
+        summary: false,
+        truncated: false,
+        trigger: "none",
+        ...(policy.contextWindow !== undefined ? { contextWindow: policy.contextWindow } : {}),
+        ...(usable !== undefined ? { usableTokens: usable, usageRatio: totalInput / usable } : {}),
       },
+      policy,
     };
   }
 
-  const tools = normalizeSortedToolSchemas(params.authorizedTools);
-  const prefixTokens =
-    estimateTextTokens(params.instructions) +
-    tools.reduce(
-      (sum, t) =>
-        sum + 8 + estimateTextTokens(t.name) + estimateTextTokens(t.description) + estimateTextTokens(JSON.stringify(t.inputSchema)),
-      0,
-    );
-  const remainingBudget = Math.max(0, maxContextTokens - prefixTokens);
+  const trigger: ContextTrigger =
+    totalInput >= (policy.hardCapTokens ?? usable)
+      ? "hard_cap"
+      : totalInput >= (policy.compactAtTokens ?? usable)
+        ? "compact"
+        : totalInput >= (policy.backgroundAtTokens ?? usable)
+          ? "background"
+          : "none";
 
-  const groups = groupAtomicTurns(baseMessages);
-  const tokensBefore = groups.flat().reduce((s, m) => s + estimateMessageTokens(m), 0);
-  const keepRecentTurns = Math.max(1, params.compaction?.keepRecentTurns ?? 1);
-  const toolMaxTokens = params.compaction?.toolOutputMaxTokens ?? Math.max(64, Math.floor(remainingBudget / 4));
+  if (trigger === "none") {
+    return {
+      systemInstructions: instructions,
+      tools,
+      messages: workingMessages,
+      estimatedInputTokens: totalInput,
+      compactionStats: {
+        compacted: false,
+        droppedTurns: 0,
+        prunedToolOutputs: 0,
+        tokensBefore,
+        tokensAfter: tokensBefore,
+        summary: false,
+        truncated: false,
+        trigger,
+        contextWindow: policy.contextWindow,
+        usableTokens: usable,
+        usageRatio: totalInput / usable,
+      },
+      policy,
+    };
+  }
 
-  let prunedToolOutputs = 0;
-  const workingGroups = groups.map((grp, idx) => {
-    const isProtectedRecent = idx >= groups.length - keepRecentTurns;
-    if (isProtectedRecent) return grp;
-    return grp.map((msg) => {
-      const res = pruneToolMessage(msg, toolMaxTokens);
-      if (res.pruned) prunedToolOutputs += 1;
-      return res.message;
-    });
+  const limitTokens =
+    policy.postCompactTargetTokens ??
+    (trigger === "hard_cap"
+      ? (policy.hardCapTokens ?? usable)
+      : (policy.compactAtTokens ?? usable));
+
+  const compacted = await applyCompaction({
+    runId: params.runId,
+    turn,
+    messages: workingMessages,
+    prefixTokens,
+    policy,
+    limitTokens,
+    ...(params.compactionRecord ? { previous: params.compactionRecord } : {}),
+    ...(params.executionAdapter ? { executionAdapter: params.executionAdapter } : {}),
   });
 
-  const groupTokens = (grp: Message[]) => grp.reduce((s, m) => s + estimateMessageTokens(m), 0);
-  let totalMsgTokens = workingGroups.reduce((s, g) => s + groupTokens(g), 0);
-
-  const evictedMessages: Message[] = [];
-  let droppedTurns = 0;
-  let headIdx = 0;
-
-  // Compact oldest groups beyond keepRecentTurns until within budget
-  const summaryBudget = params.compaction?.summaryMaxTokens ?? 180;
-  while (totalMsgTokens > remainingBudget && workingGroups.length - headIdx > keepRecentTurns) {
-    const evicted = workingGroups[headIdx]!;
-    evictedMessages.push(...evicted);
-    totalMsgTokens -= groupTokens(evicted);
-    droppedTurns += 1;
-    headIdx += 1;
-  }
-
-  const keptMessages = workingGroups.slice(headIdx).flat();
-  let finalMessages = keptMessages;
-
-  if (evictedMessages.length > 0) {
-    const summaryText = params.compaction?.summarizer
-      ? await params.compaction.summarizer(evictedMessages)
-      : defaultSummarizeMessages(evictedMessages, summaryBudget);
-    const summaryMsg: Message = { role: "user", content: summaryText };
-    finalMessages = [summaryMsg, ...keptMessages];
-  }
-
-  const tokensAfter = finalMessages.reduce((s, m) => s + estimateMessageTokens(m), 0);
+  const estimatedInputTokens = prefixTokens + compacted.tokensAfterMessages;
   return {
-    systemInstructions: params.instructions,
+    systemInstructions: instructions,
     tools,
-    messages: finalMessages,
-    estimatedInputTokens: prefixTokens + tokensAfter,
+    messages: compacted.messages,
+    estimatedInputTokens,
     compactionStats: {
-      compacted: droppedTurns > 0 || prunedToolOutputs > 0,
-      droppedTurns,
-      prunedToolOutputs,
+      compacted:
+        compacted.droppedTurns > 0 ||
+        compacted.prunedToolOutputs > 0 ||
+        compacted.summary,
+      droppedTurns: compacted.droppedTurns,
+      prunedToolOutputs: compacted.prunedToolOutputs,
       tokensBefore,
-      tokensAfter,
+      tokensAfter: compacted.tokensAfterMessages,
+      summary: compacted.summary,
+      truncated: compacted.truncated,
+      trigger,
+      contextWindow: policy.contextWindow,
+      usableTokens: usable,
+      usageRatio: estimatedInputTokens / usable,
     },
+    policy,
+    ...(compacted.record ? { compaction: compacted.record } : {}),
   };
 }
