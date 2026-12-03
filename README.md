@@ -73,3 +73,14 @@ pnpm test
 ## License
 
 Apache-2.0 — see [LICENSE](./LICENSE).
+
+---
+
+## Architecture & Documentation (Proposed v0.1)
+
+The proposed next-generation embeddable runtime architecture lives under [`docs/`](docs/README.md) (server/API responsibilities move to [`kasitek-agent-server`](../kasitek-agent-server) and durable execution moves to [`kasitek-execution-engine`](../kasitek-execution-engine)):
+
+- [Documentation index](docs/README.md)
+- [Offline architecture atlas](docs/atlas.html)
+- [System context](docs/architecture/context.md)
+- [Contributing](CONTRIBUTING.md)

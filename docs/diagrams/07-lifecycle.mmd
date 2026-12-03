@@ -1,0 +1,21 @@
+stateDiagram-v2
+ [*] --> Created
+ Created --> Preparing
+ Preparing --> BuildingContext
+ BuildingContext --> CallingModel
+ CallingModel --> Completed: final output
+ CallingModel --> ExecutingActions: action requests
+ CallingModel --> Waiting: approval required
+ ExecutingActions --> BuildingContext: results applied
+ ExecutingActions --> Waiting: suspend (approval / child / timer)
+ Waiting --> ExecutingActions: resume / approved
+ Waiting --> BuildingContext: denied / timeout result
+ CallingModel --> Failed: terminal error
+ ExecutingActions --> Failed: terminal action error
+ BuildingContext --> Cancelled: stop
+ CallingModel --> Cancelled: stop
+ ExecutingActions --> Cancelled: stop
+ Waiting --> Cancelled: stop
+ Completed --> [*]
+ Failed --> [*]
+ Cancelled --> [*]

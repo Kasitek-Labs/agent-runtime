@@ -1,0 +1,11 @@
+flowchart TD
+ H[Host / public API] --> R
+ subgraph Runtime[Agent runtime]
+ R[Run coordinator] --> S[Execution strategy]
+ R --> P[Policy and budgets]
+ S --> ST[Run state]
+ S --> C[Context engine] --> K[Memory / knowledge ports]
+ S --> M[Model gateway] --> MP[Model provider port]
+ S --> T[Tool and delegation] --> TP[Tool / child-run ports]
+ end
+ S --> A[Execution adapter] --> B[Optional backend]

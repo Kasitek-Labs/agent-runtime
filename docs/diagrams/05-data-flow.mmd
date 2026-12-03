@@ -1,0 +1,11 @@
+flowchart LR
+ D[Agent definition] --> N
+ H[Conversation state] --> N
+ M[Memory] --> N
+ K[Knowledge] --> N
+ T[Authorized tool schemas] --> N
+ subgraph C[Context engine]
+ N[Normalize and filter] --> A[Assemble context] --> B[Fit context budget]
+ end
+ B --> I[Model input] --> R[Model response] --> S[Run state update]
+ S -. next-turn history .-> H

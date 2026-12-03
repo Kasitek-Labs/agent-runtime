@@ -1,0 +1,10 @@
+flowchart TD
+ H[Host application] -->|invoke / result| R[Agent runtime]
+ subgraph P[Host process]
+ R
+ end
+ R -->|model port| M[Model providers]
+ R -->|tool port| T[Tool providers]
+ R -->|capability ports| K[Memory and knowledge]
+ R -->|execution port| L[Local adapter]
+ R -->|alternative backend| D[Durable backend]

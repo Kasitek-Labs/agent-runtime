@@ -1,0 +1,6 @@
+flowchart TD
+ A[Public API / composition] --> C[Runtime core]
+ A --> B[Adapters / integrations]
+ C --> P[Contracts / domain types]
+ B -->|implements| P
+ B --> E[External SDKs / libraries]

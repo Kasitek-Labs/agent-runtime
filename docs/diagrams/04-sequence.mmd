@@ -1,0 +1,26 @@
+sequenceDiagram
+ participant H as Host
+ participant R as Runtime
+ participant C as Context
+ participant A as Execution adapter
+ participant M as Model
+ participant T as Tools
+ H->>R: run(input, agent)
+ R->>C: assemble context
+ C-->>R: messages and schemas
+ R->>A: step(op_id, model call)
+ Note over A: Replay recorded result on recovery; otherwise execute
+ A->>M: infer(messages)
+ M-->>A: lookup_menu(8)
+ A-->>R: recorded model output
+ R->>A: step(op_id, tool call)
+ A->>T: authorize and lookup_menu(8)
+ T-->>A: available platters
+ A-->>R: recorded tool result
+ R->>C: rebuild with result
+ C-->>R: updated messages
+ R->>A: step(op_id, model call 2)
+ A->>M: infer(updated messages)
+ M-->>A: final answer
+ A-->>R: recorded final output
+ R-->>H: return result

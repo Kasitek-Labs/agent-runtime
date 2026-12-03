@@ -1,0 +1,8 @@
+flowchart TD
+ I[Input and agent definition] --> V[Initialize run] --> C[Build context] --> M[Invoke model] --> O{Model outcome?}
+ O -->|final response| F[Finalize output]
+ O -->|terminal error or limit| X[Stop / fail]
+ O -->|action requests| A[Validate and execute actions]
+ A -->|terminal denial / failure| X
+ A --> S[Apply results to run state] --> C
+ S -. state boundary .-> E[Execution adapter]
