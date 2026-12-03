@@ -330,4 +330,43 @@ describe("Multi-provider model adapters, presets, quirks, and routing", () => {
       router.generate({ provider: "nonexistent", model: "x", systemInstructions: "s", messages: [], tools: [] }),
     ).rejects.toBeInstanceOf(TerminalRunError);
   });
+
+  it("maps OpenCode Console presets to the correct protocol endpoints", async () => {
+    const urls: string[] = [];
+    const mockFetch: typeof fetch = async (url) => {
+      urls.push(String(url));
+      const u = String(url);
+      if (u.includes("/anthropic/v1/messages")) {
+        return new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 });
+      }
+      if (u.includes("/google/v1beta/")) {
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }] }), { status: 200 });
+      }
+      if (u.endsWith("/responses")) {
+        return new Response(JSON.stringify({ status: "completed", output_text: "ok" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }), { status: 200 });
+    };
+
+    const ocRouter = createMultiProviderModelAdapter({
+      providers: {
+        opencode: { apiKey: "oc_sk_test", fetchImpl: mockFetch },
+        "opencode-responses": { apiKey: "oc_sk_test", fetchImpl: mockFetch },
+        "opencode-anthropic": { apiKey: "oc_sk_test", fetchImpl: mockFetch },
+        "opencode-google": { apiKey: "oc_sk_test", fetchImpl: mockFetch },
+      },
+    });
+
+    await ocRouter.generate({ provider: "opencode", model: "deepseek-v4-pro", systemInstructions: "s", messages: [], tools: [] });
+    await ocRouter.generate({ provider: "opencode-responses", model: "gpt-5.4", systemInstructions: "s", messages: [], tools: [] });
+    await ocRouter.generate({ provider: "opencode-anthropic", model: "claude-sonnet-4-6", systemInstructions: "s", messages: [], tools: [] });
+    await ocRouter.generate({ provider: "opencode-google", model: "gemini-3.8-flash", systemInstructions: "s", messages: [], tools: [] });
+
+    expect(urls).toEqual([
+      "https://opencode.ai/inference/openai/v1/chat/completions",
+      "https://opencode.ai/inference/openai/v1/responses",
+      "https://opencode.ai/inference/anthropic/v1/messages",
+      "https://opencode.ai/inference/google/v1beta/models/gemini-3.8-flash:generateContent",
+    ]);
+  });
 });
