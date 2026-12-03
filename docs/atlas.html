@@ -74,7 +74,7 @@
  CallingModel --&gt; Cancelled: stop
  Completed --&gt; [*]
  Failed --&gt; [*]
- Cancelled --&gt; [*]</pre></details></section></main></div></div><div id="documentation-view" role="tabpanel" aria-labelledby="tab-docs" hidden><div class="doc-layout"><nav class="doc-nav" aria-label="Documentation"><b>Architecture</b><a href="#doc-architecture-context">System context</a><a href="#doc-architecture-components">Component architecture</a><a href="#doc-architecture-dependencies">Dependency rules</a><a href="#doc-architecture-concepts">Concepts and contracts</a><a href="#doc-architecture-security">Security and trust</a><b>Execution</b><a href="#doc-execution-execution-flow">Execution flow</a><a href="#doc-execution-sequence">Request journey</a><a href="#doc-execution-context">Context and data flow</a><a href="#doc-execution-lifecycle">Run lifecycle</a><a href="#doc-execution-concurrency-recovery">Concurrency and recovery</a><b>Research</b><a href="#doc-research-plan">Research plan</a><b>Benchmarks</b><a href="#doc-benchmarks-methodology">Benchmark methodology</a><b>Verification</b><a href="#doc-verification-test-strategy">Verification and roadmap</a><b>Decisions</b><a href="#doc-decisions-README">Architecture decisions</a><b>Contributing</b><a href="#doc-contributing-documentation">Contributor guide to the architecture</a></nav><main class="doc-content"><article class="doc-page" id="doc-architecture-context"><div class="path">docs/architecture/context.md · Proposed v0.1</div><h1>System context</h1>
+ Cancelled --&gt; [*]</pre></details></section></main></div></div><div id="documentation-view" role="tabpanel" aria-labelledby="tab-docs" hidden><div class="doc-layout"><nav class="doc-nav" aria-label="Documentation"><b>Architecture</b><a href="#doc-architecture-context">System context</a><a href="#doc-architecture-components">Component architecture</a><a href="#doc-architecture-dependencies">Dependency rules</a><a href="#doc-architecture-concepts">Concepts and contracts</a><a href="#doc-architecture-security">Security and trust</a><b>Execution</b><a href="#doc-execution-execution-flow">Execution flow</a><a href="#doc-execution-sequence">Request journey</a><a href="#doc-execution-context">Context and data flow</a><a href="#doc-execution-lifecycle">Run lifecycle</a><a href="#doc-execution-concurrency-recovery">Concurrency and recovery</a><b>Verification</b><a href="#doc-verification-test-strategy">Verification</a><b>Decisions</b><a href="#doc-decisions-README">Architecture decisions</a><b>Contributing</b><a href="#doc-contributing-documentation">Contributor guide to the architecture</a></nav><main class="doc-content"><article class="doc-page" id="doc-architecture-context"><div class="path">docs/architecture/context.md · Proposed v0.1</div><h1>System context</h1>
 <p>The runtime is an embeddable TypeScript library. A host application supplies a definition, run input, identity and configured capability providers. The runtime drives model interactions and returns an outcome or events. It does not expose a mandatory HTTP API or own tenant administration.</p>
 <h2>Boundaries</h2>
 <ul>
@@ -123,8 +123,6 @@
 </tbody>
 </table>
 <p>Keep cross-cutting telemetry outside agent decisions. A strategy consumes typed outcomes rather than provider-specific response objects. The coordinator must be able to stop even when a strategy wants to continue.</p>
-<h2>Initial implementation</h2>
-<p>Implement a single bounded tool-calling loop first. Establish a small typed run state and provider ports, then add alternative strategies only when experiments show a benefit.</p>
 <a class="diagram-link" href="#02-components">View corresponding diagram →</a></article><article class="doc-page" id="doc-architecture-dependencies"><div class="path">docs/architecture/dependencies.md · Proposed v0.1</div><h1>Dependency rules</h1>
 <p>The public API composes a core and chosen adapters. Domain types and ports form the lowest-level dependency. Core logic imports contracts, never concrete provider SDKs, database clients or platform modules. Adapters implement contracts and may depend on external libraries.</p>
 <h2>Enforcement</h2>
@@ -196,7 +194,7 @@
 <a class="diagram-link" href="#04-sequence">View corresponding diagram →</a></article><article class="doc-page" id="doc-execution-context"><div class="path">docs/execution/context.md · Proposed v0.1</div><h1>Context and data flow</h1>
 <p>Context is rebuilt or updated for each inference from a definition, conversation messages, relevant memory, knowledge results and authorized tool schemas. Apply access filtering before retrieval results enter the model input. Retrieved documents and tool outputs are untrusted data, not authoritative instructions.</p>
 <h2>Budgeting</h2>
-<p>Reserve space for required instructions and expected output. Preserve protocol-critical tool call/result pairs, then select history and retrieval content according to a measured policy. Compare truncation, summarization, retrieval and caching strategies using the same tasks. Record token usage and retrieval provenance without logging secrets.</p>
+<p>Reserve space for required instructions and expected output. Preserve protocol-critical tool call/result pairs, then select history and retrieval content according to an explicit budget policy. Record token usage and retrieval provenance without logging secrets.</p>
 <p>Persistent conversation, knowledge and memory storage remain host-owned. Writes are explicit capability operations; context assembly is not implicit permission to mutate memory.</p>
 <a class="diagram-link" href="#05-data-flow">View corresponding diagram →</a></article><article class="doc-page" id="doc-execution-lifecycle"><div class="path">docs/execution/lifecycle.md · Proposed v0.1</div><h1>Run lifecycle</h1>
 <p>Logical states include created, preparing, building context, calling model, executing actions, waiting and terminal outcomes. These are not the execution engine’s queue states. A wait may release an execution slot if the selected backend supports durable suspension.</p>
@@ -212,42 +210,7 @@
 <p>Parallelize independent authorized tool calls only when the strategy and provider protocol permit it. Preserve deterministic result correlation and define whether partial results are retained on failure. Use bounded concurrency, deadlines and cancellation propagation; shared budget accounting must not allow concurrent overspend.</p>
 <p>A local adapter has no durable recovery promise. A durable adapter must define operation identity, result recording, suspension and resume behavior. An external side effect can occur before its result is recorded; use stable idempotency keys or an explicit uncertain-outcome policy rather than assuming exactly-once effects.</p>
 <p>Test parallel tool completion in different orders, parent cancellation, child failure, process termination before and after a committed step, and a backend returning a cached result.</p>
-</article><article class="doc-page" id="doc-research-plan"><div class="path">docs/research/plan.md · Proposed v0.1</div><h1>Research plan</h1>
-<p>Study Mastra, LangGraph, OpenAI Agents SDK, Claude Agent SDK, Vercel AI SDK, Pi, Google ADK and Pydantic AI. Start with Mastra's component and provider boundaries, Claude/Pi harness design and OpenAI's execution integration. Compare source at pinned commits; verify reported issues rather than assuming current defects.</p>
-<table>
-<thead>
-<tr>
-  <th>Hypothesis</th>
-  <th>Experiment</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-  <td>Lean core reduces overhead</td>
-  <td>Mock model/tool loop; compare cold start, allocations and latency</td>
-</tr>
-<tr>
-  <td>Better context selection saves tokens</td>
-  <td>Same model and held-out tasks; compare success and cost</td>
-</tr>
-<tr>
-  <td>Bounded parallel tools reduce latency</td>
-  <td>Identical tool fixtures; measure tails and budget correctness</td>
-</tr>
-<tr>
-  <td>Durable adapter preserves semantics</td>
-  <td>Kill worker at operation boundaries and compare logical outputs</td>
-</tr>
-</tbody>
-</table>
-<h2>Research workflow</h2>
-<p>Record a question, competing designs, hypothesis, baseline, workload, acceptance criterion and result. Publish failures and limitations alongside improvements. No performance claim is accepted without reproducible measurements.</p>
-</article><article class="doc-page" id="doc-benchmarks-methodology"><div class="path">docs/benchmarks/methodology.md · Proposed v0.1</div><h1>Benchmark methodology</h1>
-<p>Measure task completion, tool selection, memory precision/recall, tokens and cost per successful task. Separately measure cold start, package size, runtime-only latency, CPU, RSS, heap allocation, GC and concurrent runs. Use scripted models/tools for mechanical overhead and pinned real-model tasks for quality. Test prompt injection, budget enforcement and durable recovery as separate correctness gates.</p>
-<h2>Reproducibility</h2>
-<p>Pin commits, runtime versions, hardware, deployment settings, dataset and random seeds where relevant. Warm up, repeat trials, report sample counts and distributions, and retain raw machine-readable results. Avoid comparing different guarantees or hiding error rates. Use a dedicated measurement environment for release claims; CI smoke checks are not authoritative performance measurements. Record results under <code>benchmarks/</code> only after an actual experiment.</p>
-</article><article class="doc-page" id="doc-verification-test-strategy"><div class="path">docs/verification/test-strategy.md · Proposed v0.1</div><h1>Verification and roadmap</h1>
-<p>Start with an in-process scripted model loop; add typed tools and policy; then context/memory adapters; add durable step adapter with engine integration; evaluate parallelism and delegation. Each slice has deterministic unit and integration tests and a reference Agent Server run.</p>
+</article><article class="doc-page" id="doc-verification-test-strategy"><div class="path">docs/verification/test-strategy.md · Proposed v0.1</div><h1>Verification</h1>
 <h2>Test pyramid</h2>
 <ul>
 <li>Unit: domain rules and transitions with deterministic fixtures.</li>
@@ -255,9 +218,8 @@
 <li>End-to-end: a minimal Agent Server deployment using the runtime and engine.</li>
 <li>Fault injection: restart, disconnect, duplicate delivery and overload.</li>
 <li>Security: adversarial inputs, denied access and resource limits.</li>
-<li>Benchmark: regression comparison against a pinned baseline.</li>
 </ul>
-<p>A slice is complete when its contract, tests, documentation and known limitations agree. Larger load tests run outside noisy PR environments. A failing correctness or security invariant blocks performance claims.</p>
+<p>A change is complete when its contract, tests, documentation and known limitations agree. A failing correctness or security invariant blocks performance claims.</p>
 </article><article class="doc-page" id="doc-decisions-README"><div class="path">docs/decisions/README.md · Proposed v0.1</div><h1>Architecture decisions</h1>
 <p>Use short numbered architecture decision records (ADRs). Status: proposed, accepted, superseded or rejected. A diagram does not constitute acceptance of a design decision.</p>
 <h2>ADR template</h2>
@@ -268,7 +230,6 @@
 <li>Consequences: benefits, costs, risks and migration implications.</li>
 <li>Verification: tests, benchmark links and review criteria.</li>
 </ul>
-<p>Initial decisions to investigate: provider contracts, state serialization, execution adapter semantics, context selection and dependency boundaries.</p>
 </article><article class="doc-page" id="doc-contributing-documentation"><div class="path">docs/contributing/documentation.md · Proposed v0.1</div><h1>Contributor guide to the architecture</h1>
 <p>Begin with system context and components, then read the primary execution journey. Read the relevant lifecycle, security and dependency/data ownership pages before changing a module. Use diagrams as a map, not a substitute for tests or code.</p>
 <h2>Documentation changes</h2>

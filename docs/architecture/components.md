@@ -14,9 +14,6 @@
 
 Keep cross-cutting telemetry outside agent decisions. A strategy consumes typed outcomes rather than provider-specific response objects. The coordinator must be able to stop even when a strategy wants to continue.
 
-## Initial implementation
-Implement a single bounded tool-calling loop first. Establish a small typed run state and provider ports, then add alternative strategies only when experiments show a benefit.
-
 ## Diagram
 
 ![Component architecture](../diagrams/02-components.svg)

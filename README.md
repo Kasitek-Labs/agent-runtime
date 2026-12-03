@@ -17,5 +17,4 @@ An open-source, embeddable TypeScript library for executing AI agents with expli
 - [System context](docs/architecture/context.md)
 - [Component architecture](docs/architecture/components.md)
 - [Dependency rules](docs/architecture/dependencies.md)
-- [Research plan](docs/research/plan.md)
 - [Contributing](CONTRIBUTING.md)

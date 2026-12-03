@@ -11,6 +11,4 @@ Use short numbered architecture decision records (ADRs). Status: proposed, accep
 - Consequences: benefits, costs, risks and migration implications.
 - Verification: tests, benchmark links and review criteria.
 
-Initial decisions to investigate: provider contracts, state serialization, execution adapter semantics, context selection and dependency boundaries.
-
 [Documentation index](../README.md)
