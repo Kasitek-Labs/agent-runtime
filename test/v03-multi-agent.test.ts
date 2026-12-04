@@ -179,6 +179,35 @@ describe("v0.3 multi-agent sessions", () => {
     await parent.close();
   });
 
+  it("enforces session target allowlists and grant attenuation", async () => {
+    const model = createScriptedModelAdapter([{ content: "ok" }]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: ["docs:read"] },
+      policy: { allowedAgentIds: ["worker"] },
+    });
+    await expect(
+      port.spawn({
+        agentId: "other",
+        agent: worker({ id: "other" }),
+        mode: "session",
+        task: taskMessage("parent", "other", "x"),
+        context: { mode: "none" },
+      }),
+    ).rejects.toThrow(/not an allowed session target/);
+    await expect(
+      port.spawn({
+        agentId: "worker",
+        agent: worker(),
+        mode: "session",
+        task: taskMessage("parent", "worker", "x"),
+        context: { mode: "none" },
+        grants: ["admin:all"],
+      }),
+    ).rejects.toThrow(/cannot escalate/);
+  });
+
   it("lists sessions for a root", async () => {
     const model = createScriptedModelAdapter([{ content: "ok" }]);
     const port = createLocalAgentSessionPort({

@@ -50,6 +50,7 @@ export interface AgentSessionPolicy {
   maxMailbox?: number;
   reserveRatio?: number;
   reserveCapTokens?: number;
+  allowedAgentIds?: readonly string[];
 }
 
 export class HandoffSignal extends RuntimeError {

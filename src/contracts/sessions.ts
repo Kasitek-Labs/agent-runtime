@@ -28,6 +28,7 @@ export interface SpawnRequest {
   rootSessionId?: string;
   depth?: number;
   identity?: RunIdentity;
+  grants?: readonly string[];
   metadata?: JsonObject;
 }
 

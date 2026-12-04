@@ -28,7 +28,7 @@ import {
   type WaitOptions,
 } from "../contracts/index.js";
 import { startAgentRun } from "./coordinator.js";
-import { computeChildLimits } from "../policy/index.js";
+import { narrowChildIdentity } from "../policy/index.js";
 
 const DEFAULT_POLICY: Required<
   Pick<
@@ -42,7 +42,7 @@ const DEFAULT_POLICY: Required<
     | "reserveRatio"
     | "reserveCapTokens"
   >
-> = {
+> & { allowedAgentIds?: readonly string[] } = {
   maxDepth: 3,
   maxFanOut: 4,
   maxConcurrentSessions: 4,
@@ -480,6 +480,12 @@ export class LocalAgentSessionPort implements AgentSessionPort {
   async spawn(request: SpawnRequest): Promise<AgentSessionHandle> {
     const agent = request.agent ?? this.opts.agents?.[request.agentId];
     if (!agent) throw new ValidationError(`Unknown agent "${request.agentId}"`);
+    if (
+      this.policy.allowedAgentIds &&
+      !this.policy.allowedAgentIds.includes(request.agentId)
+    ) {
+      throw new ValidationError(`Agent "${request.agentId}" is not an allowed session target`);
+    }
     const parent = request.parentSessionId ? await this.store.get(request.parentSessionId) : undefined;
     const depth = request.depth ?? (parent ? parent.depth + 1 : 0);
     if (depth > this.policy.maxDepth) {
@@ -513,7 +519,10 @@ export class LocalAgentSessionPort implements AgentSessionPort {
       port: this,
       store: this.store,
       agent,
-      identity: request.identity ?? this.opts.identity,
+      identity: narrowChildIdentity(
+        request.identity ?? this.opts.identity,
+        request.grants,
+      ),
       context: request.context,
     });
     this.sessions.set(sessionId, session);
@@ -570,6 +579,12 @@ export class LocalAgentSessionPort implements AgentSessionPort {
   }
 
   async handoff(request: HandoffRequest): Promise<HandoffResult> {
+    if (
+      this.policy.allowedAgentIds &&
+      !this.policy.allowedAgentIds.includes(request.toAgentId)
+    ) {
+      throw new ValidationError(`Agent "${request.toAgentId}" is not an allowed handoff target`);
+    }
     if (this.handoffCount >= this.policy.maxHandoffs) {
       throw new ValidationError(`Handoff limit ${this.policy.maxHandoffs} reached`);
     }
