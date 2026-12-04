@@ -2,16 +2,33 @@ export * from "./contracts/index.js";
 export * from "./composition/index.js";
 export {
   createDelegationTool,
+  applyHandoffToConversation,
+  buildHandoffInput,
+  createHandoffTool,
   createKnowledgeSearchTool,
+  createLocalAgentSessionPort,
   createRememberTool,
+  createAskParentTool,
+  createDelegateTool,
+  createSessionTaskTool,
+  createSessionTools,
   DefaultToolLoopStrategy,
+  handoffTools,
+  InMemoryAgentSessionStore,
+  LocalAgentSessionPort,
+  withHandoffTools,
   migrateRunState,
   assertAgentCompatible,
   toPublicRunEvent,
   toPublicRunEvents,
+  type DelegateToolOptions,
   type DelegationToolOptions,
   type KnowledgeSearchToolOptions,
+  type ConversationRouting,
+  type LocalAgentSessionPortOptions,
   type RememberToolOptions,
+  type SessionTaskToolOptions,
+  type SessionToolSetOptions,
 } from "./core/index.js";
 export {
   assembleContext,
@@ -81,6 +98,15 @@ export {
   type MultiProviderModelAdapterOptions,
   type ProviderRegistration,
 } from "./adapters/model/router.js";
+export {
+  A2AAgentSessionPort,
+  createA2AAgentSessionPort,
+  type A2AAgentSessionPortOptions,
+  type A2AMessage,
+  type A2ATask,
+  type A2ATaskState,
+  type A2ATransport,
+} from "./adapters/session/a2a.js";
 export {
   InMemoryKnowledgeAdapter,
   InMemoryMemoryAdapter,

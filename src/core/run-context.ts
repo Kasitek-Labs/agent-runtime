@@ -1,4 +1,6 @@
 import {
+  HandoffLoopError,
+  PolicyViolationError,
   RuntimeError,
   ValidationError,
   createInitialRunState,
@@ -23,6 +25,7 @@ import {
   type RunOutcome,
   type RunState,
   type RunStatus,
+  type HandoffRequest,
   type SteerResult,
   type TelemetrySink,
   type TelemetrySpan,
@@ -37,6 +40,7 @@ import {
 } from "../context/policy.js";
 import { estimateTextTokens } from "../context/context-engine.js";
 import { buildSteerOpId } from "./op-id.js";
+import { buildHandoffInput } from "./handoff-context.js";
 import { assertAgentCompatible, migrateRunState } from "./state.js";
 
 export class SteerInterruptSignal extends Error {
@@ -58,6 +62,7 @@ export interface RunSession {
   readonly redactor: SecretRedactor;
   readonly contextPolicy: ResolvedContextPolicy;
   readonly deps?: unknown;
+  readonly askParent?: (question: string) => Promise<string>;
   readonly startedAtMs: number;
   pricingKnown: boolean;
   delegate?: DelegationPort;
@@ -192,6 +197,7 @@ export function createRunSession(params: {
   resumeFromState?: RunState;
   threadId?: string;
   deps?: unknown;
+  askParent?: (question: string) => Promise<string>;
 }): RunSession {
   const state = params.resumeFromState
     ? migrateRunState(params.resumeFromState)
@@ -223,6 +229,7 @@ export function createRunSession(params: {
     redactor,
     contextPolicy,
     ...(params.deps !== undefined ? { deps: params.deps } : {}),
+    ...(params.askParent ? { askParent: params.askParent } : {}),
     startedAtMs: Date.now(),
     pricingKnown: Boolean(params.agent.model.pricing ?? params.model.pricing),
     toolMap: params.toolMap ?? new Map(),
@@ -638,6 +645,56 @@ function collectCitations(session: RunSession): NonNullable<RunState["citations"
     }
   }
   return [...byId.values()];
+}
+
+export async function settleHandoff(
+  session: RunSession,
+  request: HandoffRequest,
+): Promise<RunOutcome> {
+  if (request.toAgentId === session.agent.id) {
+    throw new HandoffLoopError(
+      `Agent "${session.agent.id}" cannot hand off to itself`,
+      { toAgentId: request.toAgentId },
+    );
+  }
+  if (
+    session.agent.handoffs &&
+    !session.agent.handoffs.some((target) => target.agentId === request.toAgentId)
+  ) {
+    throw new PolicyViolationError(
+      `Handoff target "${request.toAgentId}" is not declared by agent "${session.agent.id}"`,
+      { toAgentId: request.toAgentId },
+    );
+  }
+  session.settlingTerminal = true;
+  session.state.finishReason = "stop";
+  if (!isTerminalStatus(session.state.status)) {
+    await setRunStatus(session, "Handoff");
+  }
+  session.emit({
+    type: "run.handoff",
+    runId: session.runId,
+    fromAgentId: session.agent.id,
+    toAgentId: request.toAgentId,
+    ...(request.reason !== undefined ? { reason: request.reason } : {}),
+    context: request.context,
+    ...(request.returnToParent !== undefined
+      ? { returnToParent: request.returnToParent }
+      : {}),
+  });
+  return {
+    status: "Handoff",
+    runId: session.runId,
+    toAgentId: request.toAgentId,
+    ...(request.reason !== undefined ? { reason: request.reason } : {}),
+    context: request.context,
+    ...(request.returnToParent !== undefined
+      ? { returnToParent: request.returnToParent }
+      : {}),
+    input: buildHandoffInput(session.state, request.context),
+    counters: structuredClone(session.state.counters),
+    state: structuredClone(session.state),
+  };
 }
 
 export async function settlePaused(

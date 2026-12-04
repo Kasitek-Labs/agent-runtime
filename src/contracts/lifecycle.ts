@@ -17,11 +17,13 @@ export type RunStatus =
   | "ExecutingActions"
   | "Waiting"
   | "Paused"
+  | "Handoff"
   | "Completed"
   | "Failed"
   | "Cancelled";
 
 export const TERMINAL_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
+  "Handoff",
   "Completed",
   "Failed",
   "Cancelled",
@@ -35,6 +37,7 @@ export const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
   "ExecutingActions",
   "Waiting",
   "Paused",
+  "Handoff",
 ]);
 
 export const ALLOWED_TRANSITIONS: Readonly<Record<RunStatus, readonly RunStatus[]>> = {
@@ -47,12 +50,21 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<RunStatus, readonly RunStatus[
     "ExecutingActions",
     "Waiting",
     "Paused",
+    "Handoff",
     "Failed",
     "Cancelled",
   ],
-  ExecutingActions: ["BuildingContext", "Waiting", "Paused", "Failed", "Cancelled"],
-  Waiting: ["ExecutingActions", "BuildingContext", "Paused", "Failed", "Cancelled"],
-  Paused: ["BuildingContext", "ExecutingActions", "Cancelled", "Failed"],
+  ExecutingActions: [
+    "BuildingContext",
+    "Waiting",
+    "Paused",
+    "Handoff",
+    "Failed",
+    "Cancelled",
+  ],
+  Waiting: ["ExecutingActions", "BuildingContext", "Paused", "Handoff", "Failed", "Cancelled"],
+  Paused: ["BuildingContext", "ExecutingActions", "Handoff", "Cancelled", "Failed"],
+  Handoff: [],
   Completed: [],
   Failed: [],
   Cancelled: [],

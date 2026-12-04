@@ -66,6 +66,10 @@
     "./adapters/telemetry": {
       "types": "./dist/adapters/telemetry/otel.d.ts",
       "default": "./dist/adapters/telemetry/otel.js"
+    },
+    "./adapters/session-a2a": {
+      "types": "./dist/adapters/session/a2a.d.ts",
+      "default": "./dist/adapters/session/a2a.js"
     }
   },
   "files": [
@@ -82,7 +86,8 @@
     "bench": "node scripts/bench.mjs",
     "pack:verify": "node scripts/verify-pack.mjs",
     "verify": "pnpm check:boundaries && pnpm typecheck && pnpm build && pnpm test && pnpm pack:verify",
-    "bench:context": "node scripts/bench-context.mjs"
+    "bench:context": "node scripts/bench-context.mjs",
+    "bench:sessions": "node scripts/bench-sessions.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

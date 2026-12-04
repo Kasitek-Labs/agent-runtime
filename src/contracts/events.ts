@@ -8,6 +8,7 @@ import type {
   ToolCallRequest,
   UsageMetrics,
 } from "./types.js";
+import type { AgentMessage, AgentSessionMode, AgentSessionStatus, ContextFork } from "./orchestration.js";
 
 export type PauseReason =
   | "turn_limit"
@@ -284,6 +285,98 @@ export type RunEvent =
       pendingApproval: PendingApproval;
     }
   | {
+      type: "session.spawned";
+      runId: string;
+      rootSessionId: string;
+      sessionId: string;
+      parentSessionId?: string;
+      agentId: string;
+      mode: AgentSessionMode;
+      depth: number;
+    }
+  | {
+      type: "session.budget_reserved";
+      runId: string;
+      sessionId: string;
+      tokens: number;
+    }
+  | {
+      type: "session.budget_released";
+      runId: string;
+      sessionId: string;
+      tokens: number;
+    }
+  | {
+      type: "session.status";
+      runId: string;
+      sessionId: string;
+      status: AgentSessionStatus;
+    }
+  | {
+      type: "session.progress";
+      runId: string;
+      sessionId: string;
+      message: AgentMessage;
+    }
+  | {
+      type: "session.question";
+      runId: string;
+      sessionId: string;
+      message: AgentMessage;
+    }
+  | {
+      type: "session.answer";
+      runId: string;
+      sessionId: string;
+      message: AgentMessage;
+    }
+  | {
+      type: "session.result";
+      runId: string;
+      sessionId: string;
+      message: AgentMessage;
+    }
+  | {
+      type: "session.approval_required";
+      runId: string;
+      sessionId: string;
+      pendingApproval: PendingApproval;
+    }
+  | {
+      type: "session.error";
+      runId: string;
+      sessionId: string;
+      message: string;
+    }
+  | {
+      type: "session.message";
+      runId: string;
+      sessionId: string;
+      message: AgentMessage;
+    }
+  | {
+      type: "session.handoff";
+      runId: string;
+      handoffId: string;
+      fromSessionId: string;
+      toAgentId: string;
+      context: ContextFork;
+    }
+  | {
+      type: "session.closed";
+      runId: string;
+      sessionId: string;
+    }
+  | {
+      type: "run.handoff";
+      runId: string;
+      fromAgentId: string;
+      toAgentId: string;
+      reason?: string;
+      context: ContextFork;
+      returnToParent?: boolean;
+    }
+  | {
       type: "run.completed";
       runId: string;
       output: string;
@@ -321,6 +414,17 @@ export type RunOutcome =
       reason: PauseReason;
       counters: RunCounters;
       internal: true;
+      state: RunState;
+    }
+  | {
+      status: "Handoff";
+      runId: string;
+      toAgentId: string;
+      reason?: string;
+      context: ContextFork;
+      returnToParent?: boolean;
+      input?: import("./types.js").RunInput;
+      counters: RunCounters;
       state: RunState;
     }
   | {
