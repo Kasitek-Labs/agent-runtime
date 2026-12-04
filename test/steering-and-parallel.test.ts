@@ -144,10 +144,10 @@ describe("Mid-run steering, follow-up queue, and bounded parallel tool execution
     let approvalWaiting = false;
     const blockingApprovalAdapter: ExecutionAdapter = {
       id: "blocking-approval",
-      async executeStep(_ctx: ExecutionStepContext, fn) {
+      async executeStep(_context: ExecutionStepContext, fn) {
         return fn();
       },
-      async awaitApproval(_ctx: ExecutionStepContext, _req: ApprovalRequest) {
+      async awaitApproval(_context: ExecutionStepContext, _req: ApprovalRequest) {
         approvalWaiting = true;
         return new Promise(() => {
           // Intentionally unresolved to test steering out of Waiting
