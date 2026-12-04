@@ -15,7 +15,8 @@ export type PauseReason =
   | "token_limit"
   | "cost_limit"
   | "duration_limit"
-  | "approval";
+  | "approval"
+  | "crash";
 
 export type LimitReason =
   | "turns"

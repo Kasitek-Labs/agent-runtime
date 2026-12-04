@@ -175,6 +175,10 @@ export class A2AAgentSessionHandle implements AgentSessionHandle {
     await this.steer("continue");
   }
 
+  async restart(): Promise<void> {
+    await this.steer("restart");
+  }
+
   async cancel(reason = "Session cancelled"): Promise<void> {
     await this.port.transport.cancelTask(this.taskId);
     this.descriptor.status = "cancelled";

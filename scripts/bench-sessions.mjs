@@ -2,6 +2,7 @@ import {
   createLocalAgentSessionPort,
   createLocalExecutionAdapter,
   createScriptedModelAdapter,
+  InMemoryAgentSessionStore,
 } from "../dist/index.js";
 
 const worker = {
@@ -51,10 +52,43 @@ async function runBatch(size) {
   return performance.now() - start;
 }
 
+async function runMailboxBatch(size) {
+  const store = new InMemoryAgentSessionStore();
+  const sessionId = `bench-mailbox-${crypto.randomUUID()}`;
+  await store.create({
+    sessionId,
+    rootSessionId: sessionId,
+    agentId: "worker",
+    mode: "session",
+    status: "running",
+    depth: 0,
+    createdAtMs: Date.now(),
+    updatedAtMs: Date.now(),
+  });
+  const start = performance.now();
+  for (let index = 0; index < size; index += 1) {
+    await store.appendMessage(sessionId, {
+      id: crypto.randomUUID(),
+      sessionId,
+      from: { sessionId, agentId: "parent", kind: "agent" },
+      to: { sessionId, agentId: "worker", kind: "agent" },
+      type: "message",
+      content: `message ${index}`,
+      sequence: index + 1,
+      createdAtMs: Date.now(),
+    });
+  }
+  await store.listMessages(sessionId);
+  return performance.now() - start;
+}
+
 const sequential = [];
 for (let i = 0; i < 10; i += 1) sequential.push(await runBatch(5));
 const parallel = [];
 for (let i = 0; i < 10; i += 1) parallel.push(await runBatch(10));
+
+const mailboxDurations = [];
+for (let i = 0; i < 10; i += 1) mailboxDurations.push(await runMailboxBatch(1000));
 
 const p = (values, q) => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -68,6 +102,9 @@ console.log(
       sequential5P95Ms: p(sequential, 95),
       parallel10P50Ms: p(parallel, 50),
       parallel10P95Ms: p(parallel, 95),
+      mailboxMessagesPerSecond: Number(
+        (1000 / (mailboxDurations.reduce((a, b) => a + b, 0) / mailboxDurations.length / 1000)).toFixed(0),
+      ),
     },
     null,
     2,

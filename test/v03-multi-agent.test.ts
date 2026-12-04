@@ -144,7 +144,10 @@ describe("v0.3 multi-agent sessions", () => {
       model: { model: "scripted" },
       tools: [createSessionTaskTool({ port, agentId: "worker", name: "delegate_task" })],
     };
-    const result = await createAgentRuntime({ model }).run(parent, { prompt: "go" });
+    const result = await createAgentRuntime({
+      model,
+      defaultIdentity: { principalId: "u1", grants: [] },
+    }).run(parent, { prompt: "go" });
     expect(result.status).toBe("Completed");
     if (result.status === "Completed") expect(result.output).toBe("parent final");
     expect(port.list()).resolves.toHaveLength(1);
@@ -177,6 +180,7 @@ describe("v0.3 multi-agent sessions", () => {
     if (result.status === "Handoff") {
       expect(result.toAgentId).toBe("billing");
       expect(result.context).toEqual({ mode: "all" });
+      expect(result.input?.messages?.[0]?.content).toBe("refund please");
     }
   });
 
@@ -355,6 +359,7 @@ describe("v0.3 multi-agent sessions", () => {
     expect(events.some((event) => event.type === "session.budget_reserved")).toBe(true);
     await child.close();
     await parent.close();
+    expect(events.some((event) => event.type === "session.budget_released")).toBe(true);
   });
 
   it("enforces session target allowlists and grant attenuation", async () => {
@@ -411,6 +416,7 @@ describe("v0.3 multi-agent sessions", () => {
           id,
           state: "completed",
           messages: [{ messageId: crypto.randomUUID(), role: "agent", parts: [{ text: `remote: ${message.text}` }] }],
+          artifacts: [{ id: "artifact-1", uri: "mem://remote-artifact", mimeType: "text/plain" }],
         });
         return { taskId: id };
       },
@@ -434,6 +440,8 @@ describe("v0.3 multi-agent sessions", () => {
     if ("status" in outcome && outcome.status === "Completed") {
       expect(outcome.output).toBe("remote: hello");
     }
+    const polled = await handle.poll();
+    expect(polled[0]?.artifacts?.[0]?.id).toBe("artifact-1");
   });
 
   it("steers a running specialist session", async () => {
