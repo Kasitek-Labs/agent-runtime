@@ -67,43 +67,43 @@ export class ReplayTestAdapter implements ExecutionAdapter {
     this.stateHistory.push(structuredClone(state));
   }
 
-  async executeStep<T>(ctx: ExecutionStepContext, fn: () => Promise<T>): Promise<T> {
-    if (this.journal.has(ctx.opId)) {
-      this.replayedOpIds.push(ctx.opId);
-      return structuredClone(this.journal.get(ctx.opId)) as T;
+  async executeStep<T>(context: ExecutionStepContext, fn: () => Promise<T>): Promise<T> {
+    if (this.journal.has(context.opId)) {
+      this.replayedOpIds.push(context.opId);
+      return structuredClone(this.journal.get(context.opId)) as T;
     }
 
     const result = await fn();
-    this.executedOpIds.push(ctx.opId);
+    this.executedOpIds.push(context.opId);
 
     if (
-      this.crashBeforeCommitAtOpId === ctx.opId &&
-      !this.firedCrashBefore.has(ctx.opId)
+      this.crashBeforeCommitAtOpId === context.opId &&
+      !this.firedCrashBefore.has(context.opId)
     ) {
-      this.firedCrashBefore.add(ctx.opId);
-      throw new ReplayCrashError(ctx.opId, "before_commit");
+      this.firedCrashBefore.add(context.opId);
+      throw new ReplayCrashError(context.opId, "before_commit");
     }
 
-    this.journal.set(ctx.opId, structuredClone(result));
+    this.journal.set(context.opId, structuredClone(result));
 
     if (
-      this.crashAfterCommitAtOpId === ctx.opId &&
-      !this.firedCrashAfter.has(ctx.opId)
+      this.crashAfterCommitAtOpId === context.opId &&
+      !this.firedCrashAfter.has(context.opId)
     ) {
-      this.firedCrashAfter.add(ctx.opId);
-      throw new ReplayCrashError(ctx.opId, "after_commit");
+      this.firedCrashAfter.add(context.opId);
+      throw new ReplayCrashError(context.opId, "after_commit");
     }
 
     return result;
   }
 
   async awaitApproval(
-    ctx: ExecutionStepContext,
+    context: ExecutionStepContext,
     _request: ApprovalRequest,
   ): Promise<ApprovalDecision> {
-    const decision = this.approvals.get(ctx.opId);
+    const decision = this.approvals.get(context.opId);
     if (!decision) {
-      throw new ApprovalSuspensionSignal(ctx.opId);
+      throw new ApprovalSuspensionSignal(context.opId);
     }
     return structuredClone(decision);
   }

@@ -20,16 +20,16 @@ export class LocalExecutionAdapter implements ExecutionAdapter {
     this.onApproval = options.onApproval;
   }
 
-  async executeStep<T>(_ctx: ExecutionStepContext, fn: () => Promise<T>): Promise<T> {
+  async executeStep<T>(_context: ExecutionStepContext, fn: () => Promise<T>): Promise<T> {
     return fn();
   }
 
   async awaitApproval(
-    ctx: ExecutionStepContext,
+    context: ExecutionStepContext,
     request: ApprovalRequest,
   ): Promise<ApprovalDecision> {
     if (!this.onApproval) {
-      throw new ApprovalSuspensionSignal(ctx.opId);
+      throw new ApprovalSuspensionSignal(context.opId);
     }
     return this.onApproval(request);
   }

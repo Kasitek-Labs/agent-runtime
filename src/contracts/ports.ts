@@ -266,8 +266,11 @@ export interface ExecutionStepContext {
 
 export interface ExecutionAdapter {
   readonly id: string;
-  executeStep<T>(ctx: ExecutionStepContext, fn: () => Promise<T>): Promise<T>;
-  awaitApproval(ctx: ExecutionStepContext, request: ApprovalRequest): Promise<ApprovalDecision>;
+  executeStep<T>(context: ExecutionStepContext, fn: () => Promise<T>): Promise<T>;
+  awaitApproval(
+    context: ExecutionStepContext,
+    request: ApprovalRequest,
+  ): Promise<ApprovalDecision>;
   onStateTransition?(state: RunState): Promise<void> | void;
 }
 
