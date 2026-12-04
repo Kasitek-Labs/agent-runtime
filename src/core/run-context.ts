@@ -23,6 +23,7 @@ import {
   type RunIdentity,
   type RunInput,
   type RunOutcome,
+  type RunSource,
   type RunState,
   type RunStatus,
   type HandoffRequest,
@@ -32,6 +33,7 @@ import {
   type ToolCallRequest,
   type ToolDefinition,
   type UsageMetrics,
+  systemRunSource,
 } from "../contracts/index.js";
 import { computeCostUsd, createSecretRedactor, type SecretRedactor } from "../policy/index.js";
 import {
@@ -64,6 +66,7 @@ export interface RunSession {
   readonly deps?: unknown;
   readonly askParent?: (question: string) => Promise<string>;
   readonly startedAtMs: number;
+  readonly source: RunSource;
   pricingKnown: boolean;
   delegate?: DelegationPort;
   toolMap: ReadonlyMap<string, ToolDefinition>;
@@ -83,6 +86,8 @@ export interface RunSession {
   extraToolCalls: number;
   extraTokens: number;
   extraCostUsd: number;
+  now(): number;
+  newId(prefix: string): string;
   emit(event: RunEvent): void;
   steer(message: string): Promise<SteerResult>;
   followUp(message: string): Promise<FollowUpResult>;
@@ -114,19 +119,19 @@ export function validateAgentDefinition(agent: AgentDefinition): Map<string, Too
   return toolMap;
 }
 
-export function createMessageId(prefix: string): string {
-  return `${prefix}_${crypto.randomUUID()}`;
+export function createMessageId(prefix: string, source: RunSource = systemRunSource): string {
+  return source.id(prefix);
 }
 
-function withMessageIds(messages: readonly Message[]): Message[] {
+function withMessageIds(messages: readonly Message[], source: RunSource): Message[] {
   return messages.map((message) => {
     const clone = structuredClone(message);
-    if (!clone.id) clone.id = createMessageId("msg");
+    if (!clone.id) clone.id = createMessageId("msg", source);
     return clone;
   });
 }
 
-export function buildInitialMessages(input: RunInput): Message[] {
+export function buildInitialMessages(input: RunInput, source: RunSource = systemRunSource): Message[] {
   const messages: Message[] = input.messages ? structuredClone([...input.messages]) : [];
   if (input.prompt !== undefined) {
     messages.push({ role: "user", content: input.prompt });
@@ -134,7 +139,7 @@ export function buildInitialMessages(input: RunInput): Message[] {
   if (messages.length === 0) {
     throw new ValidationError("RunInput must provide either a prompt or at least one message");
   }
-  return withMessageIds(messages);
+  return withMessageIds(messages, source);
 }
 
 function createLinkedRunController(externalSignal?: AbortSignal): AbortController {
@@ -198,13 +203,16 @@ export function createRunSession(params: {
   threadId?: string;
   deps?: unknown;
   askParent?: (question: string) => Promise<string>;
+  source?: RunSource;
 }): RunSession {
+  const source = params.source ?? systemRunSource;
   const state = params.resumeFromState
     ? migrateRunState(params.resumeFromState)
     : createInitialRunState(params.runId, [], {
         ...(params.threadId !== undefined ? { threadId: params.threadId } : {}),
         agentId: params.agent.id,
         ...(params.agent.version !== undefined ? { agentVersion: params.agent.version } : {}),
+        now: source.now(),
       });
   if (params.resumeFromState) {
     assertAgentCompatible(state, params.agent);
@@ -230,7 +238,8 @@ export function createRunSession(params: {
     contextPolicy,
     ...(params.deps !== undefined ? { deps: params.deps } : {}),
     ...(params.askParent ? { askParent: params.askParent } : {}),
-    startedAtMs: Date.now(),
+    startedAtMs: source.now(),
+    source,
     pricingKnown: Boolean(params.agent.model.pricing ?? params.model.pricing),
     toolMap: params.toolMap ?? new Map(),
     signal: runAbortController.signal,
@@ -246,6 +255,8 @@ export function createRunSession(params: {
     extraToolCalls: 0,
     extraTokens: 0,
     extraCostUsd: 0,
+    now: () => source.now(),
+    newId: (prefix) => source.id(prefix),
     emit(event) {
       params.onEvent?.(event);
     },
@@ -329,7 +340,7 @@ export async function setRunStatus(session: RunSession, to: RunStatus): Promise<
   }
   const from = session.state.status;
   session.state.status = transitionRunStatus(from, to);
-  session.state.updatedAtMs = Date.now();
+  session.state.updatedAtMs = session.now();
   await session.executionAdapter.onStateTransition?.(structuredClone(session.state));
   session.emit({
     type: "state.transition",
@@ -374,7 +385,7 @@ export async function recordToolResult(
     truncated = true;
   }
   session.state.messages.push({
-    id: createMessageId("tool"),
+    id: session.newId("tool"),
     role: "tool",
     callId,
     toolName,
@@ -420,7 +431,7 @@ export function recordApprovalDenial(
     reason: cleanReason,
   });
   session.state.messages.push({
-    id: createMessageId("tool"),
+    id: session.newId("tool"),
     role: "tool",
     callId,
     toolName,
@@ -480,7 +491,7 @@ export async function flushPendingSteers(
       async () => cleanMsg,
     );
     session.state.messages.push({
-      id: createMessageId("user"),
+      id: session.newId("user"),
       role: "user",
       content: committedMsg,
     });
@@ -511,7 +522,7 @@ export function recordModelUsage(session: RunSession, usage: UsageMetrics): void
   counters.totalTokens += usage.totalTokens;
   counters.cachedInputTokens += usage.cachedInputTokens ?? 0;
   counters.costUsd += costUsd ?? 0;
-  session.state.updatedAtMs = Date.now();
+  session.state.updatedAtMs = session.now();
   session.telemetry?.onMetric?.("runtime.turn.total_tokens", usage.totalTokens, {
     runId: session.runId,
     turn: session.state.turn,

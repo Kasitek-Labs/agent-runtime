@@ -13,6 +13,7 @@ import type {
   RunIdentity,
   RunInput,
   RunOutcome,
+  RunSource,
   RunState,
   RunStream,
   SteerResult,
@@ -29,6 +30,7 @@ export interface AgentRuntimeConfig {
   telemetry?: TelemetrySink;
   strategy?: ExecutionStrategy;
   deps?: unknown;
+  source?: RunSource;
 }
 
 export interface RunOptions {
@@ -42,6 +44,7 @@ export interface RunOptions {
   deps?: unknown;
   signal?: AbortSignal;
   onEvent?: (event: RunEvent) => void;
+  source?: RunSource;
 }
 
 export interface ResumeOptions extends RunOptions {
@@ -130,6 +133,7 @@ export class AgentRuntime {
   private readonly defaultTelemetry?: TelemetrySink;
   private readonly defaultStrategy?: ExecutionStrategy;
   private readonly defaultDeps?: unknown;
+  private readonly defaultSource?: RunSource;
 
   constructor(config: AgentRuntimeConfig) {
     this.defaultModel = config.model;
@@ -140,6 +144,7 @@ export class AgentRuntime {
     this.defaultTelemetry = config.telemetry;
     this.defaultStrategy = config.strategy;
     this.defaultDeps = config.deps;
+    this.defaultSource = config.source;
   }
 
   start(agent: AgentDefinition, input: RunInput, options: RunOptions = {}): RunHandle {
@@ -156,6 +161,9 @@ export class AgentRuntime {
       deps: options.deps ?? this.defaultDeps,
       signal: options.signal,
       onEvent: options.onEvent,
+      ...(options.source ?? this.defaultSource
+        ? { source: options.source ?? this.defaultSource }
+        : {}),
     });
   }
 
@@ -177,6 +185,9 @@ export class AgentRuntime {
         strategy: options.strategy ?? this.defaultStrategy,
         deps: options.deps ?? this.defaultDeps,
         signal: options.signal,
+        ...(options.source ?? this.defaultSource
+          ? { source: options.source ?? this.defaultSource }
+          : {}),
         onEvent: (event) => {
           emit(event);
           options.onEvent?.(event);
@@ -203,6 +214,9 @@ export class AgentRuntime {
       deps: options.deps ?? this.defaultDeps,
       signal: options.signal,
       onEvent: options.onEvent,
+      ...(options.source ?? this.defaultSource
+        ? { source: options.source ?? this.defaultSource }
+        : {}),
       resumeFromState: state,
       approvalDecision: options.approvalDecision,
     });
@@ -224,6 +238,7 @@ export function runAgent(
     deps: config.deps,
     signal: config.signal,
     onEvent: config.onEvent,
+    ...(config.source ? { source: config.source } : {}),
   });
 }
 
