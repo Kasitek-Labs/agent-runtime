@@ -109,3 +109,27 @@ export interface AgentMessage {
   correlationId?: string;
   replyTo?: string;
 }
+
+export class SessionLimitError extends RuntimeError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super("SESSION_LIMIT_EXCEEDED", message, { retryable: false, details });
+  }
+}
+
+export class HandoffLoopError extends RuntimeError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super("HANDOFF_LOOP", message, { retryable: false, details });
+  }
+}
+
+export class MailboxFullError extends RuntimeError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super("MAILBOX_FULL", message, { retryable: false, details });
+  }
+}
+
+export class UnknownSessionError extends RuntimeError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super("UNKNOWN_SESSION", message, { retryable: false, details });
+  }
+}

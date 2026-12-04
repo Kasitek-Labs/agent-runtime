@@ -7,6 +7,7 @@ export {
   createLocalAgentSessionPort,
   createRememberTool,
   createAskParentTool,
+  createDelegateTool,
   createSessionTaskTool,
   createSessionTools,
   DefaultToolLoopStrategy,
@@ -18,6 +19,7 @@ export {
   assertAgentCompatible,
   toPublicRunEvent,
   toPublicRunEvents,
+  type DelegateToolOptions,
   type DelegationToolOptions,
   type KnowledgeSearchToolOptions,
   type LocalAgentSessionPortOptions,
@@ -93,6 +95,15 @@ export {
   type MultiProviderModelAdapterOptions,
   type ProviderRegistration,
 } from "./adapters/model/router.js";
+export {
+  A2AAgentSessionPort,
+  createA2AAgentSessionPort,
+  type A2AAgentSessionPortOptions,
+  type A2AMessage,
+  type A2ATask,
+  type A2ATaskState,
+  type A2ATransport,
+} from "./adapters/session/a2a.js";
 export {
   InMemoryKnowledgeAdapter,
   InMemoryMemoryAdapter,

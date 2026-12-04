@@ -1,4 +1,5 @@
 import {
+  PolicyViolationError,
   RuntimeError,
   ValidationError,
   createInitialRunState,
@@ -648,6 +649,21 @@ export async function settleHandoff(
   session: RunSession,
   request: HandoffRequest,
 ): Promise<RunOutcome> {
+  if (request.toAgentId === session.agent.id) {
+    throw new PolicyViolationError(
+      `Agent "${session.agent.id}" cannot hand off to itself`,
+      { toAgentId: request.toAgentId },
+    );
+  }
+  if (
+    session.agent.handoffs &&
+    !session.agent.handoffs.some((target) => target.agentId === request.toAgentId)
+  ) {
+    throw new PolicyViolationError(
+      `Handoff target "${request.toAgentId}" is not declared by agent "${session.agent.id}"`,
+      { toAgentId: request.toAgentId },
+    );
+  }
   session.settlingTerminal = true;
   session.state.finishReason = "stop";
   if (!isTerminalStatus(session.state.status)) {
@@ -660,6 +676,9 @@ export async function settleHandoff(
     toAgentId: request.toAgentId,
     ...(request.reason !== undefined ? { reason: request.reason } : {}),
     context: request.context,
+    ...(request.returnToParent !== undefined
+      ? { returnToParent: request.returnToParent }
+      : {}),
   });
   return {
     status: "Handoff",
@@ -667,6 +686,9 @@ export async function settleHandoff(
     toAgentId: request.toAgentId,
     ...(request.reason !== undefined ? { reason: request.reason } : {}),
     context: request.context,
+    ...(request.returnToParent !== undefined
+      ? { returnToParent: request.returnToParent }
+      : {}),
     counters: structuredClone(session.state.counters),
     state: structuredClone(session.state),
   };

@@ -66,6 +66,10 @@
     "./adapters/telemetry": {
       "types": "./dist/adapters/telemetry/otel.d.ts",
       "default": "./dist/adapters/telemetry/otel.js"
+    },
+    "./adapters/session-a2a": {
+      "types": "./dist/adapters/session/a2a.d.ts",
+      "default": "./dist/adapters/session/a2a.js"
     }
   },
   "files": [

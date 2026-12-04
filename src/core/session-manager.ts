@@ -25,6 +25,7 @@ import {
   type RunState,
   type SpawnRequest,
   type TelemetrySink,
+  MailboxFullError,
   type WaitOptions,
 } from "../contracts/index.js";
 import { startAgentRun } from "./coordinator.js";
@@ -187,14 +188,29 @@ class LocalAgentSession implements AgentSessionHandle {
   }
 
   private async push(entry: AgentMessage): Promise<void> {
+    if (this.messages.length >= this.port.policy.maxMailbox) {
+      throw new MailboxFullError(
+        `Mailbox for session ${this.descriptor.sessionId} is full (${this.port.policy.maxMailbox})`,
+      );
+    }
     this.messages.push(entry);
     await this.store.appendMessage(this.descriptor.sessionId, entry);
+    const eventType =
+      entry.type === "question"
+        ? "session.question"
+        : entry.type === "answer"
+          ? "session.answer"
+          : entry.type === "result"
+            ? "session.result"
+            : entry.type === "progress"
+              ? "session.progress"
+              : "session.message";
     this.port.emit({
-      type: "session.message",
+      type: eventType,
       runId: this.descriptor.runId ?? this.descriptor.sessionId,
       sessionId: this.descriptor.sessionId,
       message: entry,
-    });
+    } as RunEvent);
     const waiter = this.pending.shift();
     if (waiter) waiter(entry);
   }
@@ -231,10 +247,26 @@ class LocalAgentSession implements AgentSessionHandle {
 
   private handleChildEvent(event: RunEvent): void {
     if (event.type === "run.started") void this.setStatus("running");
-    if (event.type === "run.waiting") void this.setStatus("waiting");
+    if (event.type === "run.waiting") {
+      void this.setStatus("waiting");
+      this.port.emit({
+        type: "session.approval_required",
+        runId: this.descriptor.runId ?? this.descriptor.sessionId,
+        sessionId: this.descriptor.sessionId,
+        pendingApproval: event.pendingApproval,
+      });
+    }
     if (event.type === "run.paused") void this.setStatus("paused");
     if (event.type === "run.completed") void this.setStatus("completed");
-    if (event.type === "run.failed") void this.setStatus("failed");
+    if (event.type === "run.failed") {
+      void this.setStatus("failed");
+      this.port.emit({
+        type: "session.error",
+        runId: this.descriptor.runId ?? this.descriptor.sessionId,
+        sessionId: this.descriptor.sessionId,
+        message: event.message,
+      });
+    }
     if (event.type === "run.cancelled") void this.setStatus("cancelled");
     if (event.type === "run.handoff") void this.setStatus("completed");
     this.port.emit(event);

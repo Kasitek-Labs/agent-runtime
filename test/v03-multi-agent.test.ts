@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  createA2AAgentSessionPort,
   createAgentRuntime,
   createLocalAgentSessionPort,
   createLocalExecutionAdapter,
@@ -8,6 +9,7 @@ import {
   createSessionTaskTool,
   type AgentDefinition,
   type AgentMessage,
+  type A2ATransport,
 } from "../src/index.js";
 
 function taskMessage(sessionId: string, agentId: string, content: string): AgentMessage {
@@ -179,6 +181,43 @@ describe("v0.3 multi-agent sessions", () => {
     await parent.close();
   });
 
+  it("surfaces child approvals and resumes the session", async () => {
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "a1", name: "danger", arguments: {} }] },
+      { content: "approved and done" },
+    ]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+    });
+    const child = await port.spawn({
+      agentId: "worker",
+      agent: worker({
+        tools: [
+          {
+            name: "danger",
+            description: "danger",
+            inputSchema: { type: "object", properties: {} },
+            requiresApproval: true,
+            execute: async () => "ok",
+          },
+        ],
+      }),
+      mode: "session",
+      task: taskMessage("parent", "worker", "start"),
+      context: { mode: "none" },
+    });
+    await child.send(taskMessage("parent", "worker", "start"));
+    const waiting = await child.wait({ for: "completion", timeoutMs: 5000 });
+    expect("status" in waiting && waiting.status).toBe("Waiting");
+    expect(child.descriptor.status).toBe("waiting");
+    await child.resume({ approved: true });
+    const done = await child.wait({ for: "completion", timeoutMs: 5000 });
+    expect("status" in done && done.status).toBe("Completed");
+    await child.close();
+  });
+
   it("enforces session target allowlists and grant attenuation", async () => {
     const model = createScriptedModelAdapter([{ content: "ok" }]);
     const port = createLocalAgentSessionPort({
@@ -206,6 +245,40 @@ describe("v0.3 multi-agent sessions", () => {
         grants: ["admin:all"],
       }),
     ).rejects.toThrow(/cannot escalate/);
+  });
+
+  it("adapts a remote A2A task through AgentSessionPort", async () => {
+    const tasks = new Map<string, { id: string; state: "working" | "completed"; messages: Array<{ messageId: string; role: string; parts: Array<{ text: string }> }> }>();
+    const transport: A2ATransport = {
+      async sendMessage(_agentId, message) {
+        const id = crypto.randomUUID();
+        tasks.set(id, {
+          id,
+          state: "completed",
+          messages: [{ messageId: crypto.randomUUID(), role: "agent", parts: [{ text: `remote: ${message.text}` }] }],
+        });
+        return { taskId: id };
+      },
+      async getTask(taskId) {
+        return tasks.get(taskId)!;
+      },
+      async cancelTask() {},
+    };
+    const port = createA2AAgentSessionPort({
+      transport,
+      identity: { principalId: "u1", grants: [] },
+    });
+    const handle = await port.spawn({
+      agentId: "remote-specialist",
+      mode: "task",
+      task: taskMessage("parent", "remote-specialist", "hello"),
+      context: { mode: "none" },
+    });
+    const outcome = await handle.wait({ for: "completion", timeoutMs: 5000 });
+    expect("status" in outcome && outcome.status).toBe("Completed");
+    if ("status" in outcome && outcome.status === "Completed") {
+      expect(outcome.output).toBe("remote: hello");
+    }
   });
 
   it("lists sessions for a root", async () => {

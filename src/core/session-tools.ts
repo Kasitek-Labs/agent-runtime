@@ -1,13 +1,15 @@
-import type {
-  AgentDefinition,
-  AgentMessage,
-  AgentSessionHandle,
-  AgentSessionPort,
-  AgentSessionStatus,
-  ContextFork,
-  JsonObject,
-  JsonValue,
-  ToolDefinition,
+import {
+  HandoffSignal,
+  type AgentDefinition,
+  type AgentMessage,
+  type AgentSessionHandle,
+  type AgentSessionMode,
+  type AgentSessionPort,
+  type AgentSessionStatus,
+  type ContextFork,
+  type JsonObject,
+  type JsonValue,
+  type ToolDefinition,
 } from "../contracts/index.js";
 
 function endpoint(sessionId: string, agentId: string, kind: "agent" | "user" | "system") {
@@ -269,4 +271,92 @@ export function createSessionTools(options: SessionToolSetOptions): ToolDefiniti
       },
     },
   ];
+}
+
+export interface DelegateToolOptions {
+  port: AgentSessionPort;
+  agentId: string;
+  agent?: AgentDefinition;
+  name?: string;
+  description?: string;
+  requiredGrants?: readonly string[];
+  context?: ContextFork;
+}
+
+export function createDelegateTool(options: DelegateToolOptions): ToolDefinition {
+  const taskTool = createSessionTaskTool({
+    port: options.port,
+    agentId: options.agentId,
+    ...(options.agent ? { agent: options.agent } : {}),
+    ...(options.requiredGrants ? { requiredGrants: options.requiredGrants } : {}),
+    ...(options.context ? { context: options.context } : {}),
+  });
+  return {
+    ...taskTool,
+    name: options.name ?? "delegate",
+    description:
+      options.description ??
+      `Delegate to ${options.agentId}. Use mode=task for one-shot work, mode=session for a persistent specialist, or mode=handoff to transfer ownership.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: ["task", "session", "handoff"] },
+        message: { type: "string" },
+        sessionId: { type: "string" },
+        context: { type: "object", additionalProperties: true },
+      },
+      required: ["mode", "message"],
+      additionalProperties: false,
+    },
+    async execute(args, ctx): Promise<JsonValue> {
+      const mode = args.mode === "session" || args.mode === "handoff" ? args.mode : "task";
+      const text = typeof args.message === "string" ? args.message : "";
+      if (!text.trim()) return { status: "Failed", error: "message is required" };
+      if (mode === "task") {
+        return taskTool.execute({ message: text, ...(args.context !== undefined ? { context: args.context } : {}) }, ctx);
+      }
+      const context =
+        typeof args.context === "object" && args.context !== null && !Array.isArray(args.context)
+          ? (args.context as unknown as ContextFork)
+          : (options.context ?? { mode: "none" });
+      if (mode === "handoff") {
+        const request = {
+          fromSessionId: ctx.runId,
+          toAgentId: options.agentId,
+          reason: text,
+          context,
+        };
+        await options.port.handoff(request);
+        throw new HandoffSignal(request);
+      }
+      if (typeof args.sessionId === "string" && args.sessionId) {
+        const handle = await options.port.attach(args.sessionId);
+        await handle.send({
+          id: crypto.randomUUID(),
+          sessionId: handle.descriptor.sessionId,
+          from: { sessionId: ctx.runId, agentId: "parent", kind: "agent" },
+          to: { sessionId: handle.descriptor.sessionId, agentId: handle.descriptor.agentId, kind: "agent" },
+          type: "message",
+          content: text,
+          createdAtMs: Date.now(),
+        });
+        return { status: handle.descriptor.status, sessionId: handle.descriptor.sessionId };
+      }
+      const handle = await options.port.spawn({
+        agentId: options.agentId,
+        ...(options.agent ? { agent: options.agent } : {}),
+        mode: "session",
+        task: taskMessage(ctx.runId, options.agentId, text),
+        context,
+        parentSessionId: ctx.runId,
+        identity: ctx.identity,
+      });
+      await handle.send(taskMessage(ctx.runId, options.agentId, text));
+      return {
+        status: handle.descriptor.status,
+        sessionId: handle.descriptor.sessionId,
+        mode: "session",
+      };
+    },
+  };
 }

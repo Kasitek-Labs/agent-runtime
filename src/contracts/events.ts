@@ -301,6 +301,42 @@ export type RunEvent =
       status: AgentSessionStatus;
     }
   | {
+      type: "session.progress";
+      runId: string;
+      sessionId: string;
+      message: AgentMessage;
+    }
+  | {
+      type: "session.question";
+      runId: string;
+      sessionId: string;
+      message: AgentMessage;
+    }
+  | {
+      type: "session.answer";
+      runId: string;
+      sessionId: string;
+      message: AgentMessage;
+    }
+  | {
+      type: "session.result";
+      runId: string;
+      sessionId: string;
+      message: AgentMessage;
+    }
+  | {
+      type: "session.approval_required";
+      runId: string;
+      sessionId: string;
+      pendingApproval: PendingApproval;
+    }
+  | {
+      type: "session.error";
+      runId: string;
+      sessionId: string;
+      message: string;
+    }
+  | {
       type: "session.message";
       runId: string;
       sessionId: string;
@@ -326,6 +362,7 @@ export type RunEvent =
       toAgentId: string;
       reason?: string;
       context: ContextFork;
+      returnToParent?: boolean;
     }
   | {
       type: "run.completed";
@@ -373,6 +410,7 @@ export type RunOutcome =
       toAgentId: string;
       reason?: string;
       context: ContextFork;
+      returnToParent?: boolean;
       counters: RunCounters;
       state: RunState;
     }
