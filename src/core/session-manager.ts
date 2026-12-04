@@ -541,7 +541,38 @@ class LocalAgentSession implements AgentSessionHandle {
     const stored = await this.store.listMessages(this.descriptor.sessionId);
     this.messages.splice(0, this.messages.length, ...stored);
     this.childState = await this.store.loadState(this.descriptor.sessionId);
-    if (this.childState) this.lastOutcome = undefined;
+    if (!this.childState) return;
+    const state = this.childState;
+    if (this.descriptor.status === "completed") {
+      this.lastOutcome = {
+        status: "Completed",
+        runId: state.runId,
+        output: state.finalOutput ?? "",
+        finishReason: state.finishReason ?? "stop",
+        counters: state.counters,
+        state,
+      };
+    } else if (this.descriptor.status === "failed") {
+      this.lastOutcome = {
+        status: "Failed",
+        runId: state.runId,
+        error: {
+          code: state.error?.code ?? "RESTORED_FAILED",
+          message: state.error?.message ?? "Restored failed run",
+          retryable: false,
+        },
+        counters: state.counters,
+        state,
+      };
+    } else if (this.descriptor.status === "cancelled") {
+      this.lastOutcome = {
+        status: "Cancelled",
+        runId: state.runId,
+        reason: "Restored cancelled run",
+        counters: state.counters,
+        state,
+      };
+    }
   }
 
   private isTerminal(): boolean {
