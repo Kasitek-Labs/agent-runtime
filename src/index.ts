@@ -1,6 +1,17 @@
 export * from "./contracts/index.js";
 export * from "./composition/index.js";
 export {
+  createDelegationTool,
+  DefaultToolLoopStrategy,
+  type DelegationToolOptions,
+} from "./core/index.js";
+export {
+  DEFAULT_CREDENTIAL_PATTERNS,
+  createSecretRedactor,
+  type DeltaScrubber,
+  type SecretRedactor,
+} from "./policy/index.js";
+export {
   LocalExecutionAdapter,
   createLocalExecutionAdapter,
   type LocalExecutionAdapterOptions,
@@ -21,3 +32,22 @@ export {
   createOpenAICompatibleFetchAdapter,
   type OpenAICompatibleFetchOptions,
 } from "./adapters/model/openai-fetch.js";
+export {
+  AnthropicFetchAdapter,
+  createAnthropicFetchAdapter,
+  type AnthropicFetchOptions,
+} from "./adapters/model/anthropic-fetch.js";
+export {
+  InMemoryKnowledgeAdapter,
+  InMemoryMemoryAdapter,
+  createInMemoryKnowledgeAdapter,
+  createInMemoryMemoryAdapter,
+} from "./adapters/memory/in-memory.js";
+export {
+  McpToolAdapter,
+  createMcpToolAdapter,
+  type McpCallToolResult,
+  type McpClientTransport,
+  type McpToolAdapterOptions,
+  type McpToolDescriptor,
+} from "./adapters/tool/mcp.js";

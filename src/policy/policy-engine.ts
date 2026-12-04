@@ -1,5 +1,6 @@
 import {
   BudgetExceededError,
+  PolicyViolationError,
   RunCancelledError,
   type JsonObject,
   type RunCounters,
@@ -121,4 +122,84 @@ export function assertNotAborted(signal: AbortSignal | undefined): void {
         : "Run aborted via AbortSignal";
     throw new RunCancelledError(reason);
   }
+}
+
+export function narrowChildIdentity(
+  parent: RunIdentity,
+  requestedGrants?: readonly string[],
+): RunIdentity {
+  if (!requestedGrants) {
+    return {
+      tenantId: parent.tenantId,
+      principalId: parent.principalId,
+      grants: [...parent.grants],
+    };
+  }
+  const parentSet = new Set(parent.grants);
+  if (parentSet.has("*")) {
+    return {
+      tenantId: parent.tenantId,
+      principalId: parent.principalId,
+      grants: [...requestedGrants],
+    };
+  }
+  const disallowed = requestedGrants.filter((g) => !parentSet.has(g));
+  if (disallowed.length > 0) {
+    throw new PolicyViolationError(
+      `Child run cannot escalate beyond parent grants [${disallowed.join(", ")}]`,
+      { disallowedGrants: disallowed, parentPrincipal: parent.principalId },
+    );
+  }
+  return {
+    tenantId: parent.tenantId,
+    principalId: parent.principalId,
+    grants: [...requestedGrants],
+  };
+}
+
+function minLimit(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.min(a, b);
+}
+
+export function computeChildLimits(
+  parentLimits: RunLimits | undefined,
+  parentCounters: RunCounters,
+  requested?: RunLimits,
+): RunLimits | undefined {
+  if (!parentLimits && !requested) return undefined;
+  const remTurns =
+    parentLimits?.maxTurns !== undefined ? Math.max(0, parentLimits.maxTurns - parentCounters.turns) : undefined;
+  const remTools =
+    parentLimits?.maxToolCalls !== undefined
+      ? Math.max(0, parentLimits.maxToolCalls - parentCounters.toolCalls)
+      : undefined;
+  const remInput =
+    parentLimits?.maxInputTokens !== undefined
+      ? Math.max(0, parentLimits.maxInputTokens - parentCounters.inputTokens)
+      : undefined;
+  const remOutput =
+    parentLimits?.maxOutputTokens !== undefined
+      ? Math.max(0, parentLimits.maxOutputTokens - parentCounters.outputTokens)
+      : undefined;
+  const remTotal =
+    parentLimits?.maxTotalTokens !== undefined
+      ? Math.max(0, parentLimits.maxTotalTokens - parentCounters.totalTokens)
+      : undefined;
+  const remCost =
+    parentLimits?.maxCostUsd !== undefined
+      ? Math.max(0, parentLimits.maxCostUsd - parentCounters.costUsd)
+      : undefined;
+
+  return {
+    maxTurns: minLimit(remTurns, requested?.maxTurns),
+    maxToolCalls: minLimit(remTools, requested?.maxToolCalls),
+    maxConcurrentTools: minLimit(parentLimits?.maxConcurrentTools, requested?.maxConcurrentTools),
+    maxInputTokens: minLimit(remInput, requested?.maxInputTokens),
+    maxOutputTokens: minLimit(remOutput, requested?.maxOutputTokens),
+    maxTotalTokens: minLimit(remTotal, requested?.maxTotalTokens),
+    maxCostUsd: minLimit(remCost, requested?.maxCostUsd),
+    contextMaxTokens: minLimit(parentLimits?.contextMaxTokens, requested?.contextMaxTokens),
+  };
 }

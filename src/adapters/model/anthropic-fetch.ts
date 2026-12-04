@@ -1,0 +1,291 @@
+import {
+  RetryableOperationError,
+  TerminalRunError,
+  type JsonObject,
+  type Message,
+  type ModelGenerateOptions,
+  type ModelProviderPort,
+  type ModelRequest,
+  type ModelResponse,
+  type ToolCallRequest,
+} from "../../contracts/index.js";
+import { consumeSseDataLines } from "./sse.js";
+
+export interface AnthropicFetchOptions {
+  apiKey: string;
+  baseUrl?: string;
+  anthropicVersion?: string;
+  headers?: Record<string, string>;
+  fetchImpl?: typeof fetch;
+}
+
+type AnthropicContentBlock =
+  | { type: "text"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: JsonObject }
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+
+interface AnthropicWireMessage {
+  role: "user" | "assistant";
+  content: string | AnthropicContentBlock[];
+}
+
+interface AnthropicResponseBody {
+  content?: Array<
+    | { type: "text"; text?: string }
+    | { type: "tool_use"; id?: string; name?: string; input?: JsonObject }
+  >;
+  stop_reason?: string | null;
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    cache_read_input_tokens?: number;
+  };
+}
+
+interface AnthropicSseEvent {
+  type?: string;
+  index?: number;
+  content_block?: { type?: string; id?: string; name?: string; text?: string };
+  delta?: {
+    type?: string;
+    text?: string;
+    partial_json?: string;
+    stop_reason?: string | null;
+  };
+  message?: {
+    usage?: AnthropicResponseBody["usage"];
+  };
+  usage?: AnthropicResponseBody["usage"];
+}
+
+function toAnthropicMessages(messages: readonly Message[]): AnthropicWireMessage[] {
+  const out: AnthropicWireMessage[] = [];
+  for (const msg of messages) {
+    if (msg.role === "user") {
+      out.push({ role: "user", content: msg.content });
+    } else if (msg.role === "assistant") {
+      const blocks: AnthropicContentBlock[] = [];
+      if (msg.content) {
+        blocks.push({ type: "text", text: msg.content });
+      }
+      for (const tc of msg.toolCalls ?? []) {
+        blocks.push({
+          type: "tool_use",
+          id: tc.callId,
+          name: tc.name,
+          input: tc.arguments,
+        });
+      }
+      out.push({ role: "assistant", content: blocks.length > 0 ? blocks : "" });
+    } else {
+      const resultBlock: AnthropicContentBlock = {
+        type: "tool_result",
+        tool_use_id: msg.callId,
+        content: typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content),
+        ...(msg.isError ? { is_error: true } : {}),
+      };
+      const prev = out[out.length - 1];
+      if (prev && prev.role === "user" && Array.isArray(prev.content)) {
+        prev.content.push(resultBlock);
+      } else {
+        out.push({ role: "user", content: [resultBlock] });
+      }
+    }
+  }
+  return out;
+}
+
+function parseJsonInput(raw: string): JsonObject {
+  if (!raw.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as JsonObject;
+    }
+    return { _raw: raw };
+  } catch {
+    return { _malformedJson: raw };
+  }
+}
+
+function normalizeStopReason(
+  reason: string | null | undefined,
+  hasTools: boolean,
+): ModelResponse["finishReason"] {
+  if (reason === "tool_use" || hasTools) return "tool_calls";
+  if (reason === "max_tokens") return "length";
+  return "stop";
+}
+
+export class AnthropicFetchAdapter implements ModelProviderPort {
+  readonly id = "anthropic-fetch";
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly anthropicVersion: string;
+  private readonly headers: Record<string, string>;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(options: AnthropicFetchOptions) {
+    if (!options.apiKey) {
+      throw new TerminalRunError("AnthropicFetchAdapter requires a non-empty apiKey");
+    }
+    this.apiKey = options.apiKey;
+    this.baseUrl = (options.baseUrl ?? "https://api.anthropic.com").replace(/\/+$/, "");
+    this.anthropicVersion = options.anthropicVersion ?? "2023-06-01";
+    this.headers = options.headers ?? {};
+    this.fetchFn = options.fetchImpl ?? fetch;
+  }
+
+  async generate(
+    request: ModelRequest,
+    options?: ModelGenerateOptions,
+  ): Promise<ModelResponse> {
+    const streaming = typeof options?.onDelta === "function";
+    const body: Record<string, unknown> = {
+      model: request.model,
+      system: request.systemInstructions,
+      messages: toAnthropicMessages(request.messages),
+      max_tokens: request.maxOutputTokens ?? 1024,
+      stream: streaming,
+    };
+    if (request.temperature !== undefined) body.temperature = request.temperature;
+    if (request.tools.length > 0) {
+      body.tools = request.tools.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        input_schema: tool.inputSchema,
+      }));
+    }
+
+    let response: Response;
+    try {
+      response = await this.fetchFn(`${this.baseUrl}/v1/messages`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": this.apiKey,
+          "anthropic-version": this.anthropicVersion,
+          ...this.headers,
+        },
+        body: JSON.stringify(body),
+        signal: options?.signal,
+      });
+    } catch (err) {
+      if (options?.signal?.aborted) {
+        throw new TerminalRunError("Anthropic HTTP request aborted", undefined, err);
+      }
+      throw new RetryableOperationError("Anthropic HTTP request failed due to network error", undefined, err);
+    }
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "");
+      if (response.status === 429 || response.status >= 500) {
+        throw new RetryableOperationError(`Anthropic returned transient HTTP ${response.status}`, {
+          status: response.status,
+          body: errText.slice(0, 500),
+        });
+      }
+      throw new TerminalRunError(
+        `Anthropic returned HTTP ${response.status}: ${errText.slice(0, 500)}`,
+        { status: response.status },
+      );
+    }
+
+    if (!streaming) {
+      const data = (await response.json()) as AnthropicResponseBody;
+      let content = "";
+      const toolCalls: ToolCallRequest[] = [];
+      for (const block of data.content ?? []) {
+        if (block.type === "text" && block.text) {
+          content += block.text;
+        } else if (block.type === "tool_use") {
+          toolCalls.push({
+            callId: block.id ?? `call_${toolCalls.length}`,
+            name: block.name ?? "",
+            arguments: block.input ?? {},
+          });
+        }
+      }
+      const inputTokens = data.usage?.input_tokens ?? 0;
+      const outputTokens = data.usage?.output_tokens ?? 0;
+      return {
+        content,
+        toolCalls,
+        finishReason: normalizeStopReason(data.stop_reason, toolCalls.length > 0),
+        usage: {
+          inputTokens,
+          outputTokens,
+          totalTokens: inputTokens + outputTokens,
+          cachedInputTokens: data.usage?.cache_read_input_tokens,
+        },
+      };
+    }
+
+    if (!response.body) {
+      throw new TerminalRunError("Anthropic streaming response had empty body");
+    }
+
+    let content = "";
+    let stopReason: string | null | undefined;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let cachedInputTokens: number | undefined;
+    const toolAcc = new Map<number, { id: string; name: string; argsJson: string }>();
+
+    await consumeSseDataLines(bodyOrCheck(response.body), (payload) => {
+      const ev = JSON.parse(payload) as AnthropicSseEvent;
+      if (ev.type === "message_start" && ev.message?.usage) {
+        inputTokens = ev.message.usage.input_tokens ?? inputTokens;
+        outputTokens = ev.message.usage.output_tokens ?? outputTokens;
+        cachedInputTokens = ev.message.usage.cache_read_input_tokens ?? cachedInputTokens;
+      } else if (ev.type === "content_block_start" && ev.index !== undefined) {
+        if (ev.content_block?.type === "tool_use") {
+          toolAcc.set(ev.index, {
+            id: ev.content_block.id ?? `call_${ev.index}`,
+            name: ev.content_block.name ?? "",
+            argsJson: "",
+          });
+        }
+      } else if (ev.type === "content_block_delta" && ev.delta) {
+        if (ev.delta.type === "text_delta" && ev.delta.text) {
+          content += ev.delta.text;
+          options.onDelta!({ type: "text.delta", delta: ev.delta.text });
+        } else if (ev.delta.type === "input_json_delta" && ev.delta.partial_json && ev.index !== undefined) {
+          const entry = toolAcc.get(ev.index);
+          if (entry) entry.argsJson += ev.delta.partial_json;
+        }
+      } else if (ev.type === "message_delta") {
+        if (ev.delta?.stop_reason !== undefined) stopReason = ev.delta.stop_reason;
+        if (ev.usage?.output_tokens !== undefined) outputTokens = ev.usage.output_tokens;
+      }
+    });
+
+    const toolCalls: ToolCallRequest[] = [...toolAcc.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, entry]) => ({
+        callId: entry.id,
+        name: entry.name,
+        arguments: parseJsonInput(entry.argsJson),
+      }));
+
+    return {
+      content,
+      toolCalls,
+      finishReason: normalizeStopReason(stopReason, toolCalls.length > 0),
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens: inputTokens + outputTokens,
+        cachedInputTokens,
+      },
+    };
+  }
+}
+
+function bodyOrCheck(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  return body;
+}
+
+export function createAnthropicFetchAdapter(options: AnthropicFetchOptions): AnthropicFetchAdapter {
+  return new AnthropicFetchAdapter(options);
+}

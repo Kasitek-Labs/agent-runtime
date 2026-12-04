@@ -31,7 +31,7 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<RunStatus, readonly RunStatus[
   Created: ["Preparing", "Cancelled", "Failed"],
   Preparing: ["BuildingContext", "Cancelled", "Failed"],
   BuildingContext: ["CallingModel", "Cancelled", "Failed"],
-  CallingModel: ["Completed", "ExecutingActions", "Waiting", "Failed", "Cancelled"],
+  CallingModel: ["Completed", "BuildingContext", "ExecutingActions", "Waiting", "Failed", "Cancelled"],
   ExecutingActions: ["BuildingContext", "Waiting", "Failed", "Cancelled"],
   Waiting: ["ExecutingActions", "BuildingContext", "Failed", "Cancelled"],
   Completed: [],

@@ -37,6 +37,18 @@
     "./adapters/openai-fetch": {
       "types": "./dist/adapters/model/openai-fetch.d.ts",
       "default": "./dist/adapters/model/openai-fetch.js"
+    },
+    "./adapters/anthropic-fetch": {
+      "types": "./dist/adapters/model/anthropic-fetch.d.ts",
+      "default": "./dist/adapters/model/anthropic-fetch.js"
+    },
+    "./adapters/memory": {
+      "types": "./dist/adapters/memory/in-memory.d.ts",
+      "default": "./dist/adapters/memory/in-memory.js"
+    },
+    "./adapters/mcp": {
+      "types": "./dist/adapters/tool/mcp.d.ts",
+      "default": "./dist/adapters/tool/mcp.js"
     }
   },
   "files": [

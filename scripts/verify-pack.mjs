@@ -37,10 +37,18 @@ try {
     import { createReplayTestAdapter } from "kasitek-agent-runtime/adapters/replay";
     import { createScriptedModelAdapter } from "kasitek-agent-runtime/adapters/scripted-model";
     import { createOpenAICompatibleFetchAdapter } from "kasitek-agent-runtime/adapters/openai-fetch";
+    import { createAnthropicFetchAdapter } from "kasitek-agent-runtime/adapters/anthropic-fetch";
+    import { createInMemoryMemoryAdapter, createInMemoryKnowledgeAdapter } from "kasitek-agent-runtime/adapters/memory";
+    import { createMcpToolAdapter } from "kasitek-agent-runtime/adapters/mcp";
 
     if (typeof root.createAgentRuntime !== "function") throw new Error("Missing root.createAgentRuntime");
+    if (typeof root.createDelegationTool !== "function") throw new Error("Missing root.createDelegationTool");
     if (typeof contracts.createInitialRunState !== "function") throw new Error("Missing contracts.createInitialRunState");
     if (typeof createOpenAICompatibleFetchAdapter !== "function") throw new Error("Missing openai-fetch adapter");
+    if (typeof createAnthropicFetchAdapter !== "function") throw new Error("Missing anthropic-fetch adapter");
+    if (typeof createInMemoryMemoryAdapter !== "function") throw new Error("Missing memory adapter");
+    if (typeof createInMemoryKnowledgeAdapter !== "function") throw new Error("Missing knowledge adapter");
+    if (typeof createMcpToolAdapter !== "function") throw new Error("Missing mcp adapter");
 
     const model = createScriptedModelAdapter([
       { toolCalls: [{ callId: "c1", name: "lookup_menu", arguments: { partySize: 8 } }] },
