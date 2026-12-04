@@ -43,8 +43,6 @@ An open-source, embeddable, zero-dependency ESM TypeScript library for executing
 ```bash
 pnpm verify           # check:boundaries + typecheck + build + test + pack:verify
 pnpm cli              # run standalone example (scripted, or live with OPENAI_API_KEY)
-pnpm demo:multi       # run local task/session/handoff/restore harness (no server)
-pnpm demo:multi --live # run live multi-agent handoff (OPENAI_API_KEY/BASE_URL/MODEL)
 pnpm bench            # run cold-start, sequential, and concurrent micro-benchmarks
 pnpm bench:context    # run the 1M-token context assembly/compaction benchmark
 ```
