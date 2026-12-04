@@ -38,9 +38,21 @@
       "types": "./dist/adapters/model/openai-fetch.d.ts",
       "default": "./dist/adapters/model/openai-fetch.js"
     },
+    "./adapters/openai-responses-fetch": {
+      "types": "./dist/adapters/model/openai-responses-fetch.d.ts",
+      "default": "./dist/adapters/model/openai-responses-fetch.js"
+    },
     "./adapters/anthropic-fetch": {
       "types": "./dist/adapters/model/anthropic-fetch.d.ts",
       "default": "./dist/adapters/model/anthropic-fetch.js"
+    },
+    "./adapters/google-fetch": {
+      "types": "./dist/adapters/model/google-fetch.d.ts",
+      "default": "./dist/adapters/model/google-fetch.js"
+    },
+    "./adapters/providers": {
+      "types": "./dist/adapters/model/router.d.ts",
+      "default": "./dist/adapters/model/router.js"
     },
     "./adapters/memory": {
       "types": "./dist/adapters/memory/in-memory.d.ts",

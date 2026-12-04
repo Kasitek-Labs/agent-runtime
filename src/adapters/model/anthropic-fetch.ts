@@ -12,8 +12,12 @@ import {
 import { consumeSseDataLines } from "./sse.js";
 
 export interface AnthropicFetchOptions {
-  apiKey: string;
+  apiKey?: string;
+  apiKeyOptional?: boolean;
   baseUrl?: string;
+  messagesPath?: string;
+  authHeader?: string;
+  authScheme?: string;
   anthropicVersion?: string;
   headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
@@ -45,6 +49,7 @@ interface AnthropicResponseBody {
 interface AnthropicSseEvent {
   type?: string;
   index?: number;
+  error?: { type?: string; message?: string };
   content_block?: { type?: string; id?: string; name?: string; text?: string };
   delta?: {
     type?: string;
@@ -121,16 +126,22 @@ export class AnthropicFetchAdapter implements ModelProviderPort {
   readonly id = "anthropic-fetch";
   private readonly apiKey: string;
   private readonly baseUrl: string;
+  private readonly messagesPath: string;
+  private readonly authHeader: string;
+  private readonly authScheme: string;
   private readonly anthropicVersion: string;
   private readonly headers: Record<string, string>;
   private readonly fetchFn: typeof fetch;
 
   constructor(options: AnthropicFetchOptions) {
-    if (!options.apiKey) {
+    if (!options.apiKey && !options.apiKeyOptional) {
       throw new TerminalRunError("AnthropicFetchAdapter requires a non-empty apiKey");
     }
-    this.apiKey = options.apiKey;
+    this.apiKey = options.apiKey ?? "";
     this.baseUrl = (options.baseUrl ?? "https://api.anthropic.com").replace(/\/+$/, "");
+    this.messagesPath = options.messagesPath ?? "/v1/messages";
+    this.authHeader = options.authHeader ?? "x-api-key";
+    this.authScheme = options.authScheme ?? "";
     this.anthropicVersion = options.anthropicVersion ?? "2023-06-01";
     this.headers = options.headers ?? {};
     this.fetchFn = options.fetchImpl ?? fetch;
@@ -157,16 +168,21 @@ export class AnthropicFetchAdapter implements ModelProviderPort {
       }));
     }
 
+    const reqHeaders: Record<string, string> = {
+      "content-type": "application/json",
+      "anthropic-version": this.anthropicVersion,
+      ...this.headers,
+    };
+    if (this.apiKey) {
+      reqHeaders[this.authHeader] = this.authScheme ? `${this.authScheme} ${this.apiKey}` : this.apiKey;
+    }
+    const path = this.messagesPath.startsWith("/") ? this.messagesPath : `/${this.messagesPath}`;
+
     let response: Response;
     try {
-      response = await this.fetchFn(`${this.baseUrl}/v1/messages`, {
+      response = await this.fetchFn(`${this.baseUrl}${path}`, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": this.apiKey,
-          "anthropic-version": this.anthropicVersion,
-          ...this.headers,
-        },
+        headers: reqHeaders,
         body: JSON.stringify(body),
         signal: options?.signal,
       });
@@ -234,6 +250,13 @@ export class AnthropicFetchAdapter implements ModelProviderPort {
 
     await consumeSseDataLines(bodyOrCheck(response.body), (payload) => {
       const ev = JSON.parse(payload) as AnthropicSseEvent;
+      if (ev.type === "error") {
+        const msg = ev.error?.message ?? "Anthropic stream error";
+        if (ev.error?.type === "overloaded_error" || ev.error?.type === "rate_limit_error") {
+          throw new RetryableOperationError(msg, { type: ev.error?.type });
+        }
+        throw new TerminalRunError(msg, { type: ev.error?.type });
+      }
       if (ev.type === "message_start" && ev.message?.usage) {
         inputTokens = ev.message.usage.input_tokens ?? inputTokens;
         outputTokens = ev.message.usage.output_tokens ?? outputTokens;

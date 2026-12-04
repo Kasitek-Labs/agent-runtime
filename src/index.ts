@@ -33,10 +33,35 @@ export {
   type OpenAICompatibleFetchOptions,
 } from "./adapters/model/openai-fetch.js";
 export {
+  OpenAIResponsesFetchAdapter,
+  createOpenAIResponsesFetchAdapter,
+  type OpenAIResponsesFetchOptions,
+} from "./adapters/model/openai-responses-fetch.js";
+export {
   AnthropicFetchAdapter,
   createAnthropicFetchAdapter,
   type AnthropicFetchOptions,
 } from "./adapters/model/anthropic-fetch.js";
+export {
+  GoogleGeminiFetchAdapter,
+  createGoogleGeminiFetchAdapter,
+  type GoogleGeminiFetchOptions,
+} from "./adapters/model/google-fetch.js";
+export {
+  BUILTIN_MODEL_PROVIDERS,
+  createProviderModelAdapter,
+  getModelProviderPreset,
+  listModelProviderPresets,
+  type CreateProviderModelAdapterOptions,
+  type ModelProviderPreset,
+  type ModelWireProtocol,
+} from "./adapters/model/providers.js";
+export {
+  MultiProviderModelAdapter,
+  createMultiProviderModelAdapter,
+  type MultiProviderModelAdapterOptions,
+  type ProviderRegistration,
+} from "./adapters/model/router.js";
 export {
   InMemoryKnowledgeAdapter,
   InMemoryMemoryAdapter,

@@ -1,0 +1,280 @@
+import {
+  RetryableOperationError,
+  TerminalRunError,
+  type JsonObject,
+  type Message,
+  type ModelGenerateOptions,
+  type ModelProviderPort,
+  type ModelRequest,
+  type ModelResponse,
+  type ToolCallRequest,
+} from "../../contracts/index.js";
+import { consumeSseDataLines } from "./sse.js";
+
+export interface OpenAIResponsesFetchOptions {
+  apiKey?: string;
+  apiKeyOptional?: boolean;
+  baseUrl?: string;
+  responsesPath?: string;
+  headers?: Record<string, string>;
+  fetchImpl?: typeof fetch;
+}
+
+type ResponsesInputItem =
+  | { type: "message"; role: "user" | "assistant"; content: string }
+  | { type: "function_call"; call_id: string; name: string; arguments: string }
+  | { type: "function_call_output"; call_id: string; output: string };
+
+interface ResponsesApiOutputItem {
+  type?: string;
+  id?: string;
+  call_id?: string;
+  name?: string;
+  arguments?: string;
+  content?: Array<{ type?: string; text?: string }>;
+}
+
+interface ResponsesApiUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  input_tokens_details?: { cached_tokens?: number };
+}
+
+interface ResponsesApiResponse {
+  status?: string;
+  error?: { message?: string; code?: string };
+  output?: ResponsesApiOutputItem[];
+  output_text?: string;
+  usage?: ResponsesApiUsage;
+}
+
+interface ResponsesSseEvent {
+  type?: string;
+  delta?: string;
+  output_index?: number;
+  call_id?: string;
+  item?: ResponsesApiOutputItem;
+  response?: ResponsesApiResponse;
+  error?: { message?: string; code?: string };
+}
+
+function toResponsesInput(messages: readonly Message[]): ResponsesInputItem[] {
+  const items: ResponsesInputItem[] = [];
+  for (const msg of messages) {
+    if (msg.role === "user") {
+      items.push({ type: "message", role: "user", content: msg.content });
+    } else if (msg.role === "assistant") {
+      if (msg.content) {
+        items.push({ type: "message", role: "assistant", content: msg.content });
+      }
+      for (const tc of msg.toolCalls ?? []) {
+        items.push({
+          type: "function_call",
+          call_id: tc.callId,
+          name: tc.name,
+          arguments: JSON.stringify(tc.arguments),
+        });
+      }
+    } else {
+      items.push({
+        type: "function_call_output",
+        call_id: msg.callId,
+        output: typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content),
+      });
+    }
+  }
+  return items;
+}
+
+function parseJsonObject(raw: string | undefined): JsonObject {
+  if (!raw || !raw.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as JsonObject;
+    }
+    return { _raw: raw };
+  } catch {
+    return { _malformedJson: raw };
+  }
+}
+
+export class OpenAIResponsesFetchAdapter implements ModelProviderPort {
+  readonly id = "openai-responses-fetch";
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly responsesPath: string;
+  private readonly headers: Record<string, string>;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(options: OpenAIResponsesFetchOptions) {
+    if (!options.apiKey && !options.apiKeyOptional) {
+      throw new TerminalRunError("OpenAIResponsesFetchAdapter requires a non-empty apiKey");
+    }
+    this.apiKey = options.apiKey ?? "";
+    this.baseUrl = (options.baseUrl ?? "https://api.openai.com/v1").replace(/\/+$/, "");
+    this.responsesPath = options.responsesPath ?? "/responses";
+    this.headers = options.headers ?? {};
+    this.fetchFn = options.fetchImpl ?? fetch;
+  }
+
+  async generate(
+    request: ModelRequest,
+    options?: ModelGenerateOptions,
+  ): Promise<ModelResponse> {
+    const streaming = typeof options?.onDelta === "function";
+    const body: Record<string, unknown> = {
+      model: request.model,
+      instructions: request.systemInstructions,
+      input: toResponsesInput(request.messages),
+      stream: streaming,
+    };
+    if (request.tools.length > 0) {
+      body.tools = request.tools.map((tool) => ({
+        type: "function",
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.inputSchema,
+      }));
+    }
+    if (request.temperature !== undefined) body.temperature = request.temperature;
+    if (request.maxOutputTokens !== undefined) body.max_output_tokens = request.maxOutputTokens;
+
+    const reqHeaders: Record<string, string> = {
+      "content-type": "application/json",
+      ...this.headers,
+    };
+    if (this.apiKey) reqHeaders.authorization = `Bearer ${this.apiKey}`;
+
+    const path = this.responsesPath.startsWith("/") ? this.responsesPath : `/${this.responsesPath}`;
+    let response: Response;
+    try {
+      response = await this.fetchFn(`${this.baseUrl}${path}`, {
+        method: "POST",
+        headers: reqHeaders,
+        body: JSON.stringify(body),
+        signal: options?.signal,
+      });
+    } catch (err) {
+      if (options?.signal?.aborted) {
+        throw new TerminalRunError("Responses API request aborted", undefined, err);
+      }
+      throw new RetryableOperationError("Responses API network error", undefined, err);
+    }
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "");
+      if (response.status === 429 || response.status >= 500) {
+        throw new RetryableOperationError(`Responses API HTTP ${response.status}`, {
+          status: response.status,
+          body: errText.slice(0, 500),
+        });
+      }
+      throw new TerminalRunError(`Responses API HTTP ${response.status}: ${errText.slice(0, 500)}`);
+    }
+
+    if (!streaming) {
+      const data = (await response.json()) as ResponsesApiResponse;
+      if (data.error) {
+        throw new TerminalRunError(data.error.message ?? "Responses API returned error", {
+          code: data.error.code,
+        });
+      }
+      return this.parseCompletedResponse(data);
+    }
+
+    if (!response.body) {
+      throw new TerminalRunError("Responses API streaming response had empty body");
+    }
+
+    let content = "";
+    let finalResp: ResponsesApiResponse | undefined;
+    const toolAcc = new Map<number, { callId: string; name: string; args: string }>();
+
+    await consumeSseDataLines(response.body, (payload) => {
+      const ev = JSON.parse(payload) as ResponsesSseEvent;
+      if (ev.type === "error" || ev.type === "response.failed") {
+        const msg = ev.error?.message ?? ev.response?.error?.message ?? "Responses API stream error";
+        throw new RetryableOperationError(msg, { code: ev.error?.code ?? ev.response?.error?.code });
+      }
+      if (ev.type === "response.output_text.delta" && ev.delta) {
+        content += ev.delta;
+        options.onDelta!({ type: "text.delta", delta: ev.delta });
+      } else if (ev.type === "response.output_item.added" && ev.item?.type === "function_call") {
+        const idx = ev.output_index ?? toolAcc.size;
+        toolAcc.set(idx, {
+          callId: ev.item.call_id ?? ev.item.id ?? `call_${idx}`,
+          name: ev.item.name ?? "",
+          args: ev.item.arguments ?? "",
+        });
+      } else if (ev.type === "response.function_call_arguments.delta" && ev.delta !== undefined) {
+        const idx = ev.output_index ?? 0;
+        const entry = toolAcc.get(idx);
+        if (entry) entry.args += ev.delta;
+      } else if (ev.type === "response.completed" && ev.response) {
+        finalResp = ev.response;
+      }
+    });
+
+    if (finalResp) {
+      const parsed = this.parseCompletedResponse(finalResp);
+      return {
+        ...parsed,
+        content: parsed.content || content,
+      };
+    }
+
+    const toolCalls: ToolCallRequest[] = [...toolAcc.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, entry]) => ({
+        callId: entry.callId,
+        name: entry.name,
+        arguments: parseJsonObject(entry.args),
+      }));
+
+    return {
+      content,
+      toolCalls,
+      finishReason: toolCalls.length > 0 ? "tool_calls" : "stop",
+      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    };
+  }
+
+  private parseCompletedResponse(data: ResponsesApiResponse): ModelResponse {
+    let content = data.output_text ?? "";
+    const toolCalls: ToolCallRequest[] = [];
+    for (const item of data.output ?? []) {
+      if (item.type === "message" && !data.output_text) {
+        for (const part of item.content ?? []) {
+          if (part.text) content += part.text;
+        }
+      } else if (item.type === "function_call") {
+        toolCalls.push({
+          callId: item.call_id ?? item.id ?? `call_${toolCalls.length}`,
+          name: item.name ?? "",
+          arguments: parseJsonObject(item.arguments),
+        });
+      }
+    }
+    const inputTokens = data.usage?.input_tokens ?? 0;
+    const outputTokens = data.usage?.output_tokens ?? 0;
+    return {
+      content,
+      toolCalls,
+      finishReason: toolCalls.length > 0 ? "tool_calls" : data.status === "incomplete" ? "length" : "stop",
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens: data.usage?.total_tokens ?? inputTokens + outputTokens,
+        cachedInputTokens: data.usage?.input_tokens_details?.cached_tokens,
+      },
+    };
+  }
+}
+
+export function createOpenAIResponsesFetchAdapter(
+  options: OpenAIResponsesFetchOptions,
+): OpenAIResponsesFetchAdapter {
+  return new OpenAIResponsesFetchAdapter(options);
+}

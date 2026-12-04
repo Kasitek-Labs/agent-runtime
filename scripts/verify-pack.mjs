@@ -37,15 +37,22 @@ try {
     import { createReplayTestAdapter } from "kasitek-agent-runtime/adapters/replay";
     import { createScriptedModelAdapter } from "kasitek-agent-runtime/adapters/scripted-model";
     import { createOpenAICompatibleFetchAdapter } from "kasitek-agent-runtime/adapters/openai-fetch";
+    import { createOpenAIResponsesFetchAdapter } from "kasitek-agent-runtime/adapters/openai-responses-fetch";
     import { createAnthropicFetchAdapter } from "kasitek-agent-runtime/adapters/anthropic-fetch";
+    import { createGoogleGeminiFetchAdapter } from "kasitek-agent-runtime/adapters/google-fetch";
+    import { createMultiProviderModelAdapter } from "kasitek-agent-runtime/adapters/providers";
     import { createInMemoryMemoryAdapter, createInMemoryKnowledgeAdapter } from "kasitek-agent-runtime/adapters/memory";
     import { createMcpToolAdapter } from "kasitek-agent-runtime/adapters/mcp";
 
     if (typeof root.createAgentRuntime !== "function") throw new Error("Missing root.createAgentRuntime");
     if (typeof root.createDelegationTool !== "function") throw new Error("Missing root.createDelegationTool");
+    if (typeof root.createProviderModelAdapter !== "function") throw new Error("Missing root.createProviderModelAdapter");
     if (typeof contracts.createInitialRunState !== "function") throw new Error("Missing contracts.createInitialRunState");
     if (typeof createOpenAICompatibleFetchAdapter !== "function") throw new Error("Missing openai-fetch adapter");
+    if (typeof createOpenAIResponsesFetchAdapter !== "function") throw new Error("Missing openai-responses-fetch adapter");
     if (typeof createAnthropicFetchAdapter !== "function") throw new Error("Missing anthropic-fetch adapter");
+    if (typeof createGoogleGeminiFetchAdapter !== "function") throw new Error("Missing google-fetch adapter");
+    if (typeof createMultiProviderModelAdapter !== "function") throw new Error("Missing providers router adapter");
     if (typeof createInMemoryMemoryAdapter !== "function") throw new Error("Missing memory adapter");
     if (typeof createInMemoryKnowledgeAdapter !== "function") throw new Error("Missing knowledge adapter");
     if (typeof createMcpToolAdapter !== "function") throw new Error("Missing mcp adapter");
