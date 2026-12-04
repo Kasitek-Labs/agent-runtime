@@ -48,9 +48,13 @@ runtime adapters and router are real implementations, not test fixtures.
 
 ```bash
 pnpm test -- v03-multi-agent v03-session-durability
+pnpm demo:multi
 pnpm bench:sessions
 pnpm verify
 ```
+
+`pnpm demo:multi --live` runs a live OpenRouter handoff when
+`OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL` are set.
 
 ## Prompt guidance
 
