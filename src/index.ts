@@ -2,6 +2,8 @@ export * from "./contracts/index.js";
 export * from "./composition/index.js";
 export {
   createDelegationTool,
+  applyHandoffToConversation,
+  buildHandoffInput,
   createHandoffTool,
   createKnowledgeSearchTool,
   createLocalAgentSessionPort,
@@ -22,6 +24,7 @@ export {
   type DelegateToolOptions,
   type DelegationToolOptions,
   type KnowledgeSearchToolOptions,
+  type ConversationRouting,
   type LocalAgentSessionPortOptions,
   type RememberToolOptions,
   type SessionTaskToolOptions,

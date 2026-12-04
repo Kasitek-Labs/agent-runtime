@@ -1,6 +1,6 @@
 import { RuntimeError } from "./errors.js";
 import type { RunState } from "./lifecycle.js";
-import type { JsonObject, RunIdentity } from "./types.js";
+import type { JsonObject, RunIdentity, RunInput } from "./types.js";
 
 export interface AgentEndpoint {
   sessionId: string;
@@ -39,6 +39,7 @@ export interface HandoffResult {
   to: AgentEndpoint;
   context: ContextFork;
   state?: RunState;
+  input?: RunInput;
 }
 
 export interface AgentSessionPolicy {
@@ -51,6 +52,7 @@ export interface AgentSessionPolicy {
   reserveRatio?: number;
   reserveCapTokens?: number;
   allowedAgentIds?: readonly string[];
+  delivery?: "next-turn" | "interrupt" | "manual";
 }
 
 export class HandoffSignal extends RuntimeError {
@@ -108,6 +110,7 @@ export interface AgentMessage {
   createdAtMs: number;
   correlationId?: string;
   replyTo?: string;
+  opId?: string;
 }
 
 export class SessionLimitError extends RuntimeError {

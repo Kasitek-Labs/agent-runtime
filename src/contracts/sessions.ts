@@ -19,6 +19,8 @@ import type { JsonObject, RunCounters, RunIdentity } from "./types.js";
 
 export interface SpawnRequest {
   agentId: string;
+  /** Stable id for replay/idempotent spawn. */
+  requestId?: string;
   /** Embedded/local use. Server-backed ports resolve by agentId instead. */
   agent?: AgentDefinition;
   mode: AgentSessionMode;
@@ -42,6 +44,8 @@ export interface AgentSessionDescriptor {
   status: AgentSessionStatus;
   depth: number;
   runId?: string;
+  spawnOpId?: string;
+  closeOpId?: string;
   reservedTokens?: number;
   metrics?: {
     inputTokens: number;

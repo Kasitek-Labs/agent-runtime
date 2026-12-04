@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyHandoffToConversation,
+  buildHandoffInput,
   createA2AAgentSessionPort,
   createAgentRuntime,
   createDelegationTool,
+  createInitialRunState,
+  InMemoryAgentSessionStore,
   HandoffSignal,
   createLocalAgentSessionPort,
   createLocalExecutionAdapter,
@@ -185,6 +189,7 @@ describe("v0.3 multi-agent sessions", () => {
       model,
       executionAdapter: createLocalExecutionAdapter(),
       identity: { principalId: "u1", grants: [] },
+      policy: { delivery: "manual" },
     });
     const parent = await port.spawn({
       agentId: "parent",
@@ -456,6 +461,35 @@ describe("v0.3 multi-agent sessions", () => {
     await child.close();
   });
 
+  it("delivers child progress to the parent mailbox on the next turn policy", async () => {
+    const model = createScriptedModelAdapter([{ content: "child done" }]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      policy: { delivery: "next-turn" },
+    });
+    const parent = await port.spawn({
+      agentId: "parent",
+      agent: worker({ id: "parent" }),
+      mode: "session",
+      task: taskMessage("root", "parent", "parent"),
+      context: { mode: "none" },
+    });
+    const child = await port.spawn({
+      agentId: "worker",
+      agent: worker(),
+      mode: "session",
+      task: taskMessage(parent.descriptor.sessionId, "worker", "child"),
+      context: { mode: "none" },
+      parentSessionId: parent.descriptor.sessionId,
+    });
+    await child.send(taskMessage(parent.descriptor.sessionId, "worker", "start"));
+    const progress = await parent.wait({ for: "message", timeoutMs: 5000 });
+    expect("type" in progress && progress.type).toBe("progress");
+    await parent.close();
+  });
+
   it("queues a follow-up while a session turn is active", async () => {
     const model = createScriptedModelAdapter([
       { content: "first", delayMs: 30 },
@@ -549,6 +583,7 @@ describe("v0.3 multi-agent sessions", () => {
       model,
       executionAdapter: createLocalExecutionAdapter(),
       identity: { principalId: "u1", grants: [] },
+      policy: { delivery: "manual" },
     });
     const parent = await port.spawn({
       agentId: "parent",
@@ -568,6 +603,117 @@ describe("v0.3 multi-agent sessions", () => {
     await port.close(parent.descriptor.sessionId);
     const refreshed = await port.attach(child.descriptor.sessionId);
     expect(refreshed.descriptor.status).toBe("closed");
+  });
+
+  it("builds handoff input and routes the next turn", () => {
+    const state = createInitialRunState("run", [
+      { role: "user", content: "first" },
+      { role: "assistant", content: "answer" },
+      { role: "user", content: "latest" },
+    ]);
+    expect(buildHandoffInput(state, { mode: "none" }).messages).toEqual([]);
+    expect(buildHandoffInput(state, { mode: "all" }).messages).toHaveLength(3);
+    expect(buildHandoffInput(state, { mode: "lastN", turns: 1 }).messages).toHaveLength(1);
+    expect(buildHandoffInput(state, { mode: "summary" }).messages?.[0]?.role).toBe("user");
+
+    const routed = applyHandoffToConversation(
+      { conversationId: "c1", activeAgentId: "triage" },
+      {
+        status: "Handoff",
+        runId: "r1",
+        toAgentId: "billing",
+        context: { mode: "all" },
+        counters: state.counters,
+        state,
+      },
+    );
+    expect(routed.activeAgentId).toBe("billing");
+  });
+
+  it("replays idempotent spawn/send/close operations", async () => {
+    const store = new InMemoryAgentSessionStore();
+    const model = createScriptedModelAdapter([{ content: "once" }]);
+    const first = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      store,
+    });
+    const handle = await first.spawn({
+      requestId: "replay-session",
+      agentId: "worker",
+      agent: worker(),
+      mode: "session",
+      task: taskMessage("parent", "worker", "start"),
+      context: { mode: "none" },
+    });
+    const task = taskMessage("parent", "worker", "start");
+    task.opId = "session:replay-session:send:1";
+    await handle.send(task);
+    await handle.wait({ for: "completion", timeoutMs: 5000 });
+    await handle.send(task); // same opId must be ignored
+    const stored = await store.listMessages("replay-session");
+    expect(stored.filter((entry) => entry.opId === task.opId)).toHaveLength(1);
+
+    const second = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      store,
+      agents: { worker: worker() },
+    });
+    const replayed = await second.spawn({
+      requestId: "replay-session",
+      agentId: "worker",
+      agent: worker(),
+      mode: "session",
+      task: taskMessage("parent", "worker", "start"),
+      context: { mode: "none" },
+    });
+    expect(replayed.descriptor.sessionId).toBe("replay-session");
+    expect((await second.list()).filter((entry) => entry.sessionId === "replay-session")).toHaveLength(1);
+    await replayed.close();
+  });
+
+  it("restores a session tree from a durable store", async () => {
+    const store = new InMemoryAgentSessionStore();
+    const model = createScriptedModelAdapter([{ content: "child" }]);
+    const first = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      store,
+    });
+    const parent = await first.spawn({
+      agentId: "parent",
+      agent: worker({ id: "parent" }),
+      mode: "session",
+      task: taskMessage("root", "parent", "parent"),
+      context: { mode: "none" },
+    });
+    const child = await first.spawn({
+      agentId: "worker",
+      agent: worker(),
+      mode: "task",
+      task: taskMessage(parent.descriptor.sessionId, "worker", "child"),
+      context: { mode: "none" },
+      parentSessionId: parent.descriptor.sessionId,
+    });
+    await child.wait({ for: "completion", timeoutMs: 5000 });
+
+    const second = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      store,
+      agents: { parent: worker({ id: "parent" }), worker: worker() },
+    });
+    const tree = await second.list({ rootSessionId: parent.descriptor.rootSessionId });
+    expect(tree.map((entry) => entry.sessionId)).toEqual(
+      expect.arrayContaining([parent.descriptor.sessionId, child.descriptor.sessionId]),
+    );
+    const restored = await second.attach(parent.descriptor.sessionId);
+    expect(restored.descriptor.spawnOpId).toBe(`session:${parent.descriptor.sessionId}:spawn`);
   });
 
   it("lists sessions for a root", async () => {

@@ -40,6 +40,7 @@ import {
 } from "../context/policy.js";
 import { estimateTextTokens } from "../context/context-engine.js";
 import { buildSteerOpId } from "./op-id.js";
+import { buildHandoffInput } from "./handoff-context.js";
 import { assertAgentCompatible, migrateRunState } from "./state.js";
 
 export class SteerInterruptSignal extends Error {
@@ -690,6 +691,7 @@ export async function settleHandoff(
     ...(request.returnToParent !== undefined
       ? { returnToParent: request.returnToParent }
       : {}),
+    input: buildHandoffInput(session.state, request.context),
     counters: structuredClone(session.state.counters),
     state: structuredClone(session.state),
   };

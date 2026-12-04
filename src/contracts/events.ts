@@ -423,6 +423,7 @@ export type RunOutcome =
       reason?: string;
       context: ContextFork;
       returnToParent?: boolean;
+      input?: import("./types.js").RunInput;
       counters: RunCounters;
       state: RunState;
     }

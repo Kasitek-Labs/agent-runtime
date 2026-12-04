@@ -32,6 +32,7 @@ import {
   type WaitOptions,
 } from "../contracts/index.js";
 import { startAgentRun } from "./coordinator.js";
+import { buildHandoffInput } from "./handoff-context.js";
 import { narrowChildIdentity } from "../policy/index.js";
 
 const DEFAULT_POLICY: Required<
@@ -46,7 +47,7 @@ const DEFAULT_POLICY: Required<
     | "reserveRatio"
     | "reserveCapTokens"
   >
-> & { allowedAgentIds?: readonly string[] } = {
+> & { allowedAgentIds?: readonly string[]; delivery?: "next-turn" | "interrupt" | "manual" } = {
   maxDepth: 3,
   maxFanOut: 4,
   maxConcurrentSessions: 4,
@@ -55,6 +56,7 @@ const DEFAULT_POLICY: Required<
   maxMailbox: 100,
   reserveRatio: 0.2,
   reserveCapTokens: 32_000,
+  delivery: "next-turn" as const,
 };
 
 function endpoint(sessionId: string, agentId: string, kind: "agent" | "user" | "system") {
@@ -88,7 +90,7 @@ export class InMemoryAgentSessionStore implements AgentSessionStore {
 
   async create(descriptor: AgentSessionDescriptor): Promise<void> {
     this.sessions.set(descriptor.sessionId, structuredClone(descriptor));
-    this.messages.set(descriptor.sessionId, []);
+    if (!this.messages.has(descriptor.sessionId)) this.messages.set(descriptor.sessionId, []);
   }
   async get(sessionId: string): Promise<AgentSessionDescriptor | undefined> {
     const found = this.sessions.get(sessionId);
@@ -129,7 +131,7 @@ export class InMemoryAgentSessionStore implements AgentSessionStore {
       descriptor.updatedAtMs = Date.now();
       this.sessions.set(sessionId, descriptor);
     }
-    this.messages.delete(sessionId);
+    // Keep messages for durable replay/attach; only status changes on close.
   }
 }
 
@@ -161,6 +163,7 @@ class LocalAgentSession implements AgentSessionHandle {
   private pending: Array<(value: AgentMessage | RunOutcome | undefined) => void> = [];
   private completionWaiters: Array<(value: RunOutcome | undefined) => void> = [];
   private lastOutcome?: RunOutcome;
+  private sendSeq = 0;
   private closing = false;
   private reservationReleased = false;
   private readonly questionAnswers = new Map<string, (answer: string) => void>();
@@ -194,7 +197,7 @@ class LocalAgentSession implements AgentSessionHandle {
     });
   }
 
-  private async push(entry: AgentMessage): Promise<void> {
+  async push(entry: AgentMessage): Promise<void> {
     if (this.messages.length >= this.port.policy.maxMailbox) {
       throw new MailboxFullError(
         `Mailbox for session ${this.descriptor.sessionId} is full (${this.port.policy.maxMailbox})`,
@@ -258,6 +261,22 @@ class LocalAgentSession implements AgentSessionHandle {
       return;
     }
     if (event.type === "run.started") void this.setStatus("running");
+    if (
+      event.type === "turn.started" &&
+      this.descriptor.parentSessionId !== undefined &&
+      this.port.policy.delivery !== "manual"
+    ) {
+      const parent = this.port.getSession(this.descriptor.parentSessionId);
+      const progress = message(
+        this.descriptor.sessionId,
+        endpoint(this.descriptor.sessionId, this.agent.id, "agent"),
+        endpoint(this.descriptor.parentSessionId, "parent", "agent"),
+        "progress",
+        `turn ${event.turn} started`,
+      );
+      if (parent) void parent.push(progress);
+      else void this.push(progress);
+    }
     if (event.type === "run.waiting") {
       void this.setStatus("waiting");
       this.port.emit({
@@ -336,6 +355,9 @@ class LocalAgentSession implements AgentSessionHandle {
   }
 
   async send(entry: AgentMessage): Promise<void> {
+    entry.opId = entry.opId ?? `session:${this.descriptor.sessionId}:send:${++this.sendSeq}`;
+    const existing = await this.store.listMessages(this.descriptor.sessionId);
+    if (existing.some((stored) => stored.opId === entry.opId)) return;
     const bytes = Buffer.byteLength(entry.content, "utf8");
     if (bytes > this.port.policy.maxMessageBytes) {
       throw new ValidationError(`Session message exceeds ${this.port.policy.maxMessageBytes} bytes`);
@@ -509,9 +531,17 @@ class LocalAgentSession implements AgentSessionHandle {
       to: endpoint(request.fromSessionId, request.toAgentId, "agent"),
       context: request.context,
       ...(this.childState ? { state: this.childState } : {}),
+      ...(this.childState ? { input: buildHandoffInput(this.childState, request.context) } : {}),
     };
     await this.port.handoff(request);
     return result;
+  }
+
+  async hydrate(): Promise<void> {
+    const stored = await this.store.listMessages(this.descriptor.sessionId);
+    this.messages.splice(0, this.messages.length, ...stored);
+    this.childState = await this.store.loadState(this.descriptor.sessionId);
+    if (this.childState) this.lastOutcome = undefined;
   }
 
   private isTerminal(): boolean {
@@ -613,7 +643,11 @@ export class LocalAgentSessionPort implements AgentSessionPort {
       );
     }
     this.reservedTokens += reservation;
-    const sessionId = crypto.randomUUID();
+    const sessionId = request.requestId ?? crypto.randomUUID();
+    const existingSession = await this.store.get(sessionId);
+    if (existingSession) {
+      return this.attach(sessionId);
+    }
     const now = Date.now();
     const descriptor: AgentSessionDescriptor = {
       sessionId,
@@ -626,6 +660,8 @@ export class LocalAgentSessionPort implements AgentSessionPort {
       mode: request.mode,
       status: "created",
       depth,
+      spawnOpId: `session:${sessionId}:spawn`,
+      closeOpId: `session:${sessionId}:close`,
       createdAtMs: now,
       updatedAtMs: now,
       reservedTokens: reservation,
@@ -687,6 +723,7 @@ export class LocalAgentSessionPort implements AgentSessionPort {
       identity: this.opts.identity,
       context: { mode: "summary" },
     });
+    await session.hydrate();
     this.sessions.set(sessionId, session);
     return session;
   }
