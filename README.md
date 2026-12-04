@@ -2,7 +2,7 @@
 
 An open-source, embeddable, zero-dependency ESM TypeScript library for executing AI agents with explicit contracts, KV-cache-friendly context assembly, policy/budget enforcement, and pluggable local or replay/durable execution adapters.
 
-> Status: **v0.2** (context lifecycle and budget hardening implemented). Targets Node.js `>=24` and Bun using standard Web APIs in core (`fetch`, `AbortSignal`, `crypto`, `AsyncIterable`).
+> Status: **unreleased**. The package stays at `0.0.0` and `private` until the first end-to-end release. Internal phase labels are not public versions. Targets Node.js `>=24` and Bun using standard Web APIs in core (`fetch`, `AbortSignal`, `crypto`, `AsyncIterable`).
 
 ## Scope & Boundaries
 

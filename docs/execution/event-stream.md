@@ -1,6 +1,6 @@
 # Event stream protocol
 
-> Status: v0.2. Stable contract for server-side SSE/WebSocket projections.
+> Status: Phase 2 (unreleased). Stable contract for server-side SSE/WebSocket projections.
 
 The runtime emits `RunEvent` values. The server owns the public wire format; it should filter control-plane events with `toPublicRunEvent`.
 

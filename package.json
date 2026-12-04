@@ -1,6 +1,7 @@
 {
   "name": "kasitek-agent-runtime",
-  "version": "0.2.0",
+  "private": true,
+  "version": "0.0.0",
   "description": "Embeddable, zero-dependency ESM TypeScript runtime for executing AI agents with explicit contracts, policy/budget enforcement, and pluggable execution adapters.",
   "license": "Apache-2.0",
   "repository": {

@@ -1,6 +1,6 @@
 # ADR 0004: Context lifecycle, budget policy, and memory writes
 
-> Status: accepted (v0.2)
+> Status: accepted (Phase 2, unreleased)
 
 ## Context
 
