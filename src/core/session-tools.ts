@@ -20,9 +20,10 @@ function taskMessage(
   parentSessionId: string,
   agentId: string,
   content: string,
+  id: string,
 ): AgentMessage {
   return {
-    id: crypto.randomUUID(),
+    id,
     sessionId: parentSessionId,
     from: endpoint(parentSessionId, "parent", "agent"),
     to: endpoint(parentSessionId, agentId, "agent"),
@@ -69,11 +70,13 @@ export function createSessionTaskTool(options: SessionTaskToolOptions): ToolDefi
         typeof args.context === "object" && args.context !== null && !Array.isArray(args.context)
           ? (args.context as unknown as ContextFork)
           : (options.context ?? { mode: "none" });
+      const requestId = `session:${ctx.runId}:${ctx.turn}:${ctx.callId}`;
       const handle = await options.port.spawn({
+        requestId,
         agentId: options.agentId,
         ...(options.agent ? { agent: options.agent } : {}),
         mode: "task",
-        task: taskMessage(ctx.runId, options.agentId, content),
+        task: taskMessage(ctx.runId, options.agentId, content, requestId),
         context,
         parentSessionId: ctx.runId,
         identity: ctx.identity,
@@ -343,16 +346,18 @@ export function createDelegateTool(options: DelegateToolOptions): ToolDefinition
         });
         return { status: handle.descriptor.status, sessionId: handle.descriptor.sessionId };
       }
+      const requestId = `session:${ctx.runId}:${ctx.turn}:${ctx.callId}:open`;
       const handle = await options.port.spawn({
+        requestId,
         agentId: options.agentId,
         ...(options.agent ? { agent: options.agent } : {}),
         mode: "session",
-        task: taskMessage(ctx.runId, options.agentId, text),
+        task: taskMessage(ctx.runId, options.agentId, text, `${requestId}:task`),
         context,
         parentSessionId: ctx.runId,
         identity: ctx.identity,
       });
-      await handle.send(taskMessage(ctx.runId, options.agentId, text));
+      await handle.send(taskMessage(ctx.runId, options.agentId, text, `${requestId}:send`));
       return {
         status: handle.descriptor.status,
         sessionId: handle.descriptor.sessionId,
