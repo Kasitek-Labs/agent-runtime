@@ -52,6 +52,7 @@ export interface AgentSessionPolicy {
   reserveRatio?: number;
   reserveCapTokens?: number;
   allowedAgentIds?: readonly string[];
+  allowCrossPrincipal?: boolean;
   delivery?: "next-turn" | "interrupt" | "manual";
 }
 
@@ -111,6 +112,7 @@ export interface AgentMessage {
   correlationId?: string;
   replyTo?: string;
   opId?: string;
+  sequence?: number;
 }
 
 export class SessionLimitError extends RuntimeError {
@@ -135,4 +137,22 @@ export class UnknownSessionError extends RuntimeError {
   constructor(message: string, details?: Record<string, unknown>) {
     super("UNKNOWN_SESSION", message, { retryable: false, details });
   }
+}
+
+export interface ConversationRouting {
+  conversationId: string;
+  activeAgentId: string;
+  rootSessionId?: string;
+  sessionId?: string;
+  parentAgentId?: string;
+}
+
+export interface ConversationRecord extends ConversationRouting {
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface ConversationStore {
+  get(conversationId: string): Promise<ConversationRecord | undefined>;
+  put(record: ConversationRecord): Promise<void>;
 }

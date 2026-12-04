@@ -11,8 +11,9 @@ const ALLOWED_LAYER_DEPS = {
   policy: new Set(["policy", "contracts"]),
   core: new Set(["core", "contracts", "context", "policy"]),
   adapters: new Set(["adapters", "contracts"]),
+  node: new Set(["node", "contracts"]),
   composition: new Set(["composition", "contracts", "core", "context", "policy", "adapters"]),
-  root: new Set(["root", "contracts", "composition", "core", "context", "policy", "adapters"]),
+  root: new Set(["root", "contracts", "composition", "core", "context", "policy", "adapters", "node"]),
 };
 
 const FORBIDDEN_GLOBALS = [/\bBun\s*\./g, /\bprocess\.versions\.node\b/g];
@@ -98,7 +99,13 @@ function main() {
 
     const edges = [];
     for (const spec of extractSpecifiers(text)) {
-      if (spec.startsWith("node:") || spec.startsWith("bun:") || !spec.startsWith(".")) {
+      if (spec.startsWith("node:")) {
+        if (layer !== "node") {
+          errors.push(`${relFile}: Node builtin import "${spec}" is only allowed in the src/node/ adapter layer`);
+        }
+        continue;
+      }
+      if (spec.startsWith("bun:") || !spec.startsWith(".")) {
         errors.push(`${relFile}: forbidden external/builtin import "${spec}" in zero-dependency Web-standard src/`);
         continue;
       }

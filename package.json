@@ -70,6 +70,10 @@
     "./adapters/session-a2a": {
       "types": "./dist/adapters/session/a2a.d.ts",
       "default": "./dist/adapters/session/a2a.js"
+    },
+    "./adapters/session-file": {
+      "types": "./dist/node/adapters/session/file-store.d.ts",
+      "default": "./dist/node/adapters/session/file-store.js"
     }
   },
   "files": [

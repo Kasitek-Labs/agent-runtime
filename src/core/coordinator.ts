@@ -246,6 +246,7 @@ export function startAgentRun(params: ExecuteRunParams): RunHandle {
 
   return {
     runId,
+    state: session.state,
     result,
     steer: (message: string) => session.steer(message),
     followUp: (message: string) => session.followUp(message),

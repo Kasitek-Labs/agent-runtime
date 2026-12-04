@@ -306,6 +306,7 @@ export interface FollowUpResult {
 
 export interface RunHandle {
   readonly runId: string;
+  readonly state: RunState;
   readonly result: Promise<RunOutcome>;
   steer(message: string): Promise<SteerResult>;
   followUp(message: string): Promise<FollowUpResult>;

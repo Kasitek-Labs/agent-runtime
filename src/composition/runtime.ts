@@ -56,6 +56,10 @@ class AsyncEventStream implements RunStream {
   readonly runId: string;
   readonly result: Promise<RunOutcome>;
 
+  get state() {
+    return this.handle.state;
+  }
+
   constructor(factory: (emit: (event: RunEvent) => void) => RunHandle) {
     this.handle = factory((event) => {
       this.push(event);

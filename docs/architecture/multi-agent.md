@@ -1,6 +1,6 @@
 # Multi-agent orchestration
 
-> Status: Phase 3 (unreleased). Implements ADR 0006.
+> Status: implemented (unreleased). Implements ADR 0006.
 
 ## Modes
 
@@ -14,20 +14,28 @@ All modes use `AgentSessionPort` and typed `AgentMessage` mailboxes.
 
 ## Runtime responsibilities
 
-- Local session manager and in-memory store.
+- Local session manager plus in-memory and file-backed stores.
 - Task/session/handoff lifecycles.
-- Mailbox ordering, send, steer, ask, answer, wait, poll, resume, close.
-- Context fork (`none`, `summary`, `lastN`, `all`).
-- Depth, concurrency, handoff, message-size limits.
-- Identity narrowing and target allowlists.
-- Session events and replay-safe operation identity.
+- Ordered mailbox, send, steer, ask, answer, wait, poll, resume, restart, close.
+- Context fork (`none`, `summary`, `lastN`, `all`) with summary fallback in `all`.
+- Depth, concurrency, handoff, message-size, mailbox, and budget limits.
+- Identity narrowing, tenant/principal checks, and target allowlists.
+- Session events, session-tree projection, and replay-safe operation identity.
+- Crash restart: a rejected `ReplayCrashError` pauses the session, persists its
+  run id and crash op, and `restart()` re-runs from the original input so committed
+  model/tool steps replay instead of repeating side effects.
 
 ## Server responsibilities
 
 - Specialist registry and versions.
-- Durable `AgentSessionStore`.
-- Conversation `activeAgentId` routing for handoff.
+- A production `AgentSessionStore` (database/object store). The runtime ships
+  `FileAgentSessionStore` as a durable reference adapter.
+- Conversation `activeAgentId` routing. `ConversationRouter` is the
+  protocol-independent router; the server wraps it with its repository.
 - Auth, tenancy, billing, UI, and remote A2A transport.
+
+`kasitek-agent-server` remains a contract target in this repository. The
+runtime adapters and router are real implementations, not test fixtures.
 
 ## Compatibility
 
@@ -36,8 +44,9 @@ All modes use `AgentSessionPort` and typed `AgentMessage` mailboxes.
 ## Verification
 
 ```bash
-pnpm test -- v03-multi-agent
+pnpm test -- v03-multi-agent v03-session-durability
 pnpm bench:sessions
+pnpm verify
 ```
 
 ## Prompt guidance
@@ -90,3 +99,28 @@ session.result session=child output=...
 session.status session=child status=completed
 session.budget_released session=child tokens=20000
 ```
+
+## Durability test
+
+`test/v03-session-durability.test.ts` proves:
+
+- completed sessions and their mailboxes restore from a fresh file-backed store;
+- conversation `activeAgentId` survives a fresh `ConversationRouter`;
+- a crash after the first model commit pauses the session, a fresh port
+  re-attaches it, `restart()` reuses the run id, the committed model step is
+  replayed, and only the uncommitted second model call runs;
+- mailbox sequence numbers survive restart and closed sessions reject sends.
+
+## Migration from `createDelegationTool`
+
+Existing call sites keep working without changes: `createDelegationTool` still
+uses the legacy `DelegationPort` path by default.
+
+- Pass `sessionPort` to route the same tool through task-mode sessions.
+- Use `createSessionTaskTool` when the target is a single specialist.
+- Use `createDelegateTool` when the model should choose `task`, `session`, or
+  `handoff`.
+- Use `AgentSessionPort.spawn` directly for host-controlled sessions.
+- Keep `identity`/`defaultIdentity` aligned between the port and runtime; child
+  identities are narrowed, and cross-principal spawns are rejected unless
+  `allowCrossPrincipal` is enabled.

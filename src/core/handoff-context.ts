@@ -23,12 +23,30 @@ function summarize(messages: readonly Message[], maxTokens = 800): string {
  * Build the target input for a handoff. This is pure so the server can use it
  * when it starts the target agent's next run.
  */
+export interface HandoffInputOptions {
+  /** Summarize `all` when the conversation exceeds this token estimate. */
+  maxTokens?: number;
+}
+
 export function buildHandoffInput(
   state: RunState,
   context: ContextFork,
+  options: HandoffInputOptions = {},
 ): RunInput {
+  const maxTokens = options.maxTokens ?? 8_000;
   if (context.mode === "none") return { messages: [] };
-  if (context.mode === "all") return { messages: structuredClone(state.messages) };
+  if (context.mode === "all") {
+    const totalTokens = state.messages.reduce(
+      (sum, message) => sum + estimateMessageTokens(message),
+      0,
+    );
+    if (totalTokens > maxTokens) {
+      return {
+        messages: [{ role: "user", content: summarize(state.messages, maxTokens) }],
+      };
+    }
+    return { messages: structuredClone(state.messages) };
+  }
 
   if (context.mode === "lastN") {
     const groups = groupAtomicTurns(state.messages);

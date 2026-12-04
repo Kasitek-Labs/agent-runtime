@@ -1,5 +1,6 @@
 import {
   ValidationError,
+  ReplayCrashError,
   type AgentDefinition,
   type AgentMessage,
   type AgentSessionDescriptor,
@@ -47,7 +48,11 @@ const DEFAULT_POLICY: Required<
     | "reserveRatio"
     | "reserveCapTokens"
   >
-> & { allowedAgentIds?: readonly string[]; delivery?: "next-turn" | "interrupt" | "manual" } = {
+> & {
+  allowedAgentIds?: readonly string[];
+  allowCrossPrincipal?: boolean;
+  delivery?: "next-turn" | "interrupt" | "manual";
+} = {
   maxDepth: 3,
   maxFanOut: 4,
   maxConcurrentSessions: 4,
@@ -198,6 +203,11 @@ class LocalAgentSession implements AgentSessionHandle {
   }
 
   async push(entry: AgentMessage): Promise<void> {
+    if (entry.sequence === undefined) {
+      const stored = await this.store.listMessages(this.descriptor.sessionId);
+      entry.sequence =
+        stored.reduce((max, item) => Math.max(max, item.sequence ?? 0), 0) + 1;
+    }
     if (this.messages.length >= this.port.policy.maxMailbox) {
       throw new MailboxFullError(
         `Mailbox for session ${this.descriptor.sessionId} is full (${this.port.policy.maxMailbox})`,
@@ -233,10 +243,16 @@ class LocalAgentSession implements AgentSessionHandle {
     return parent.requestAnswer(question, this.descriptor.sessionId, this.agent.id);
   }
 
-  private startRun(inputPrompt: string): RunHandle {
+  private async startRun(
+    inputPrompt: string,
+    options: { runId?: string } = {},
+  ): Promise<RunHandle> {
     const handle = startAgentRun({
       agent: this.agent,
-      input: { prompt: inputPrompt },
+      input: {
+        prompt: inputPrompt,
+        ...(options.runId !== undefined ? { runId: options.runId } : {}),
+      },
       identity: this.identity,
       model: this.port.model,
       executionAdapter: this.port.executionAdapter,
@@ -251,8 +267,95 @@ class LocalAgentSession implements AgentSessionHandle {
     });
     this.child = handle;
     this.descriptor.runId = handle.runId;
-    void handle.result.then((outcome) => this.handleOutcome(outcome));
+    this.lastOutcome = undefined;
+    void this.store.update(this.descriptor);
+    void handle.result
+      .then((outcome) => this.handleOutcome(outcome))
+      .catch((error: unknown) => this.handleRunFailure(error, handle));
     return handle;
+  }
+
+  private async handleRunFailure(error: unknown, handle: RunHandle): Promise<void> {
+    if (error instanceof ReplayCrashError) {
+      this.childState = structuredClone(handle.state);
+      this.descriptor.status = "paused";
+      this.descriptor.crashedOpId = error.opId;
+      this.descriptor.updatedAtMs = Date.now();
+      await this.store.saveState(this.descriptor.sessionId, handle.state);
+      await this.store.update(this.descriptor);
+      this.port.emit({
+        type: "session.status",
+        runId: handle.runId,
+        sessionId: this.descriptor.sessionId,
+        status: "paused",
+      });
+      const paused: RunOutcome = {
+        status: "Paused",
+        runId: handle.runId,
+        reason: "crash",
+        counters: structuredClone(handle.state.counters),
+        internal: true,
+        state: structuredClone(handle.state),
+      };
+      this.lastOutcome = paused;
+      const waiter = this.pending.shift();
+      if (waiter) waiter(paused);
+      for (const completionWaiter of this.completionWaiters.splice(0)) {
+        completionWaiter(paused);
+      }
+      return;
+    }
+    this.descriptor.status = "failed";
+    this.descriptor.updatedAtMs = Date.now();
+    await this.store.update(this.descriptor);
+    const message =
+      error instanceof Error ? error.message : `Session run failed: ${String(error)}`;
+    this.port.emit({
+      type: "session.status",
+      runId: handle.runId,
+      sessionId: this.descriptor.sessionId,
+      status: "failed",
+    });
+    this.port.emit({
+      type: "session.error",
+      runId: handle.runId,
+      sessionId: this.descriptor.sessionId,
+      message,
+    });
+  }
+
+  private async lastInboundPrompt(): Promise<string | undefined> {
+    const stored = await this.store.listMessages(this.descriptor.sessionId);
+    for (let index = stored.length - 1; index >= 0; index -= 1) {
+      const entry = stored[index]!;
+      if (
+        entry.from.sessionId !== this.descriptor.sessionId &&
+        (entry.type === "task" || entry.type === "message")
+      ) {
+        return entry.content;
+      }
+    }
+    return undefined;
+  }
+
+  async restart(): Promise<void> {
+    if (!this.descriptor.runId) {
+      throw new ValidationError("Session has no run to restart");
+    }
+    if (this.descriptor.status !== "paused") {
+      throw new ValidationError("Only paused sessions can be restarted");
+    }
+    const prompt = await this.lastInboundPrompt();
+    if (prompt === undefined) {
+      throw new ValidationError("Session has no saved input to restart");
+    }
+    const runId = this.descriptor.runId;
+    this.descriptor.restartCount = (this.descriptor.restartCount ?? 0) + 1;
+    delete this.descriptor.crashedOpId;
+    this.childState = undefined;
+    this.lastOutcome = undefined;
+    await this.setStatus("running");
+    await this.startRun(prompt, { runId });
   }
 
   private handleChildEvent(event: RunEvent): void {
@@ -274,8 +377,18 @@ class LocalAgentSession implements AgentSessionHandle {
         "progress",
         `turn ${event.turn} started`,
       );
-      if (parent) void parent.push(progress);
-      else void this.push(progress);
+      if (parent) {
+        void parent.push(progress).catch((error: unknown) => {
+          this.port.emit({
+            type: "session.error",
+            runId: parent.descriptor.runId ?? parent.descriptor.sessionId,
+            sessionId: parent.descriptor.sessionId,
+            message: error instanceof Error ? error.message : "Session mailbox delivery failed",
+          });
+        });
+      } else {
+        void this.push(progress);
+      }
     }
     if (event.type === "run.waiting") {
       void this.setStatus("waiting");
@@ -319,6 +432,9 @@ class LocalAgentSession implements AgentSessionHandle {
     if (["completed", "failed", "cancelled"].includes(outcome.status.toLowerCase())) {
       await this.releaseReservation();
     }
+    if (this.closing || this.descriptor.status === "closed") {
+      return;
+    }
     if (outcome.status === "Completed") {
       await this.push(
         message(
@@ -355,9 +471,22 @@ class LocalAgentSession implements AgentSessionHandle {
   }
 
   async send(entry: AgentMessage): Promise<void> {
-    entry.opId = entry.opId ?? `session:${this.descriptor.sessionId}:send:${++this.sendSeq}`;
+    if (this.descriptor.status === "closed") {
+      throw new ValidationError(`Session "${this.descriptor.sessionId}" is closed`);
+    }
     const existing = await this.store.listMessages(this.descriptor.sessionId);
+    if (entry.opId === undefined) {
+      for (const item of existing) {
+        const match = item.opId?.match(/:send:(\d+)$/);
+        if (match) this.sendSeq = Math.max(this.sendSeq, Number(match[1]));
+      }
+      this.sendSeq += 1;
+      entry.opId = `session:${this.descriptor.sessionId}:send:${this.sendSeq}`;
+    }
     if (existing.some((stored) => stored.opId === entry.opId)) return;
+    entry.sequence =
+      entry.sequence ??
+      existing.reduce((max, item) => Math.max(max, item.sequence ?? 0), 0) + 1;
     const bytes = Buffer.byteLength(entry.content, "utf8");
     if (bytes > this.port.policy.maxMessageBytes) {
       throw new ValidationError(`Session message exceeds ${this.port.policy.maxMessageBytes} bytes`);
@@ -373,7 +502,7 @@ class LocalAgentSession implements AgentSessionHandle {
       const result = await this.child.followUp(entry.content);
       if (result.accepted) return;
     }
-    this.startRun(entry.content);
+    await this.startRun(entry.content);
   }
 
   async steer(text: string): Promise<void> {
@@ -450,7 +579,7 @@ class LocalAgentSession implements AgentSessionHandle {
   async wait(options: WaitOptions = {}): Promise<AgentMessage | RunOutcome> {
     const timeoutMs = options.timeoutMs ?? 30_000;
     if (options.for === "completion") {
-      if (this.lastOutcome && this.isTerminal()) return this.lastOutcome;
+      if (this.lastOutcome) return this.lastOutcome;
       return await new Promise<RunOutcome>((resolve, reject) => {
         const timer = setTimeout(
           () => reject(new ValidationError("Session completion wait timed out")),
@@ -465,7 +594,7 @@ class LocalAgentSession implements AgentSessionHandle {
     }
     const immediate = this.messages.shift();
     if (immediate) return immediate;
-    if (this.lastOutcome && this.isTerminal()) return this.lastOutcome;
+    if (this.lastOutcome) return this.lastOutcome;
     return await new Promise<AgentMessage | RunOutcome>((resolve, reject) => {
       const timer = setTimeout(() => reject(new ValidationError("Session wait timed out")), timeoutMs);
       this.pending.push((value) => {
@@ -500,7 +629,10 @@ class LocalAgentSession implements AgentSessionHandle {
       ...(decision ? { approvalDecision: decision } : {}),
     });
     this.child = handle;
-    void handle.result.then((outcome) => this.handleOutcome(outcome));
+    this.lastOutcome = undefined;
+    void handle.result
+      .then((outcome) => this.handleOutcome(outcome))
+      .catch((error: unknown) => this.handleRunFailure(error, handle));
   }
 
   async cancel(reason = "Session cancelled"): Promise<void> {
@@ -635,6 +767,13 @@ export class LocalAgentSessionPort implements AgentSessionPort {
       throw new ValidationError("Cross-tenant session target is not allowed");
     }
     if (
+      !this.policy.allowCrossPrincipal &&
+      request.identity?.principalId !== undefined &&
+      request.identity.principalId !== this.opts.identity.principalId
+    ) {
+      throw new ValidationError("Cross-principal session target is not allowed");
+    }
+    if (
       this.policy.allowedAgentIds &&
       !this.policy.allowedAgentIds.includes(request.agentId)
     ) {
@@ -699,6 +838,9 @@ export class LocalAgentSessionPort implements AgentSessionPort {
       ...(request.metadata !== undefined ? { labels: request.metadata } : {}),
     };
     await this.store.create(descriptor);
+    const context =
+      request.context ??
+      (request.mode === "task" ? { mode: "none" as const } : { mode: "summary" as const });
     const session = new LocalAgentSession({
       descriptor,
       port: this,
@@ -708,7 +850,7 @@ export class LocalAgentSessionPort implements AgentSessionPort {
         request.identity ?? this.opts.identity,
         request.grants,
       ),
-      context: request.context,
+      context,
     });
     this.sessions.set(sessionId, session);
     // Task messages are sent immediately; session messages are queued for the
@@ -716,6 +858,7 @@ export class LocalAgentSessionPort implements AgentSessionPort {
     if (request.mode === "task") {
       await session.send(request.task);
     } else {
+      request.task.sequence = request.task.sequence ?? 1;
       await this.store.appendMessage(sessionId, request.task);
     }
     this.emit({

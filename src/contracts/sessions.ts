@@ -25,7 +25,8 @@ export interface SpawnRequest {
   agent?: AgentDefinition;
   mode: AgentSessionMode;
   task: AgentMessage;
-  context: ContextFork;
+  /** Defaults to `none` for task mode and `summary` for session mode. */
+  context?: ContextFork;
   parentSessionId?: string;
   rootSessionId?: string;
   depth?: number;
@@ -46,6 +47,8 @@ export interface AgentSessionDescriptor {
   runId?: string;
   spawnOpId?: string;
   closeOpId?: string;
+  crashedOpId?: string;
+  restartCount?: number;
   reservedTokens?: number;
   metrics?: {
     inputTokens: number;
@@ -74,6 +77,7 @@ export interface AgentSessionHandle {
   wait(options?: WaitOptions): Promise<AgentMessage | RunOutcome>;
   poll(): Promise<readonly AgentMessage[]>;
   resume(decision?: ApprovalDecision): Promise<void>;
+  restart(): Promise<void>;
   cancel(reason?: string): Promise<void>;
   close(): Promise<void>;
   handoff(request: HandoffRequest): Promise<HandoffResult>;
