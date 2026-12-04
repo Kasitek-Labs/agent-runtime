@@ -33,7 +33,6 @@ import { runActionBatch } from "./action-executor.js";
 import { buildModelOpId, buildRetrievalOpId } from "./op-id.js";
 import {
   SteerInterruptSignal,
-  createMessageId,
   createStepSignal,
   flushPendingSteers,
   recordModelUsage,
@@ -398,7 +397,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     (session.memory || session.knowledge) &&
     (retrievalMode === "every-turn" || !enrichment)
   ) {
-    const messageId = latestUser.id ?? createMessageId("user");
+    const messageId = latestUser.id ?? session.newId("user");
     const opId = buildRetrievalOpId(runId, messageId, hashString(latestUser.content));
     const retrievalSpan = startTelemetrySpan(session, "context.retrieval", {
       runId,
@@ -557,7 +556,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
   }
 
   session.emit({ type: "step.started", runId, turn: state.turn, step: "model" });
-  const assistantMessageId = createMessageId("asst");
+  const assistantMessageId = session.newId("asst");
   session.emit({
     type: "message.started",
     runId,
@@ -771,7 +770,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
         const maxAttempts = agent.outputRetries ?? 2;
         if (session.outputAttempts <= maxAttempts) {
           state.messages.push({
-            id: createMessageId("user"),
+            id: session.newId("user"),
             role: "user",
             content: `Your previous response did not match the required output schema. Fix it and respond with valid JSON only.\n${JSON.stringify(issues)}`,
           });
@@ -796,7 +795,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     const nextFollowUp = session.pendingFollowUps.shift();
     if (nextFollowUp !== undefined) {
       state.messages.push({
-        id: createMessageId("user"),
+        id: session.newId("user"),
         role: "user",
         content: session.redactor.redactString(nextFollowUp),
       });
@@ -848,7 +847,7 @@ async function recordSkippedToolCall(
   reason: string,
 ): Promise<void> {
   session.state.messages.push({
-    id: createMessageId("tool"),
+    id: session.newId("tool"),
     role: "tool",
     callId: call.callId,
     toolName: call.name,

@@ -16,6 +16,7 @@ import {
   type RunIdentity,
   type RunInput,
   type RunOutcome,
+  type RunSource,
   type RunState,
   type TelemetrySink,
 } from "../contracts/index.js";
@@ -57,6 +58,7 @@ export interface ExecuteRunParams {
   approvalDecision?: ApprovalDecision;
   deps?: unknown;
   askParent?: (question: string) => Promise<string>;
+  source?: RunSource;
 }
 
 function linkSignals(parent: AbortSignal, child?: AbortSignal): AbortController {
@@ -141,6 +143,7 @@ function createParentDelegationPort(
             signal: linked.signal,
             onEvent: params.onEvent,
             ...(params.deps !== undefined ? { deps: params.deps } : {}),
+            ...(params.source ? { source: params.source } : {}),
           }),
       );
 
@@ -204,7 +207,7 @@ async function driveSession(
             state: session.state,
           })
         : input;
-      session.state.messages = buildInitialMessages(effectiveInput);
+      session.state.messages = buildInitialMessages(effectiveInput, session.source);
       assertNotAborted(session.signal);
       await setRunStatus(session, "BuildingContext");
     }
@@ -222,7 +225,11 @@ async function driveSession(
 }
 
 export function startAgentRun(params: ExecuteRunParams): RunHandle {
-  const runId = params.resumeFromState?.runId ?? params.input.runId ?? crypto.randomUUID();
+  const runId =
+    params.resumeFromState?.runId ??
+    params.input.runId ??
+    params.source?.id("run") ??
+    crypto.randomUUID();
   const agent = withHandoffTools(params.agent);
   const session = createRunSession({
     runId,
@@ -237,6 +244,7 @@ export function startAgentRun(params: ExecuteRunParams): RunHandle {
     onEvent: params.onEvent,
     resumeFromState: params.resumeFromState,
     ...(params.input.threadId !== undefined ? { threadId: params.input.threadId } : {}),
+    ...(params.source ? { source: params.source } : {}),
     ...(params.deps !== undefined ? { deps: params.deps } : {}),
     ...(params.askParent ? { askParent: params.askParent } : {}),
   });

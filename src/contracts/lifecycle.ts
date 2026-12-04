@@ -128,9 +128,10 @@ export function createInitialRunState(
     threadId?: string;
     agentId?: string;
     agentVersion?: string;
+    now?: number;
   } = {},
 ): RunState {
-  const now = Date.now();
+  const now = options.now ?? Date.now();
   return {
     schemaVersion: 2,
     runId,

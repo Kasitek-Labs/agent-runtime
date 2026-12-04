@@ -5,3 +5,4 @@ export * from "./lifecycle.js";
 export * from "./ports.js";
 export * from "./events.js";
 export * from "./sessions.js";
+export * from "./source.js";
