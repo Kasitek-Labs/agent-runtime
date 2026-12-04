@@ -553,7 +553,7 @@ describe("v0.3 multi-agent sessions", () => {
     await Promise.all(handles.map((handle) => handle.close()));
   });
 
-  it("rejects a spawn when the parent reservation would be exceeded", async () => {
+  it("reserves 20% of remaining budget per spawn", async () => {
     const port = createLocalAgentSessionPort({
       model: createScriptedModelAdapter([{ content: "ok" }, { content: "ok" }]),
       executionAdapter: createLocalExecutionAdapter(),
@@ -573,15 +573,20 @@ describe("v0.3 multi-agent sessions", () => {
         }),
       );
     }
-    await expect(
-      port.spawn({
-        agentId: "worker",
-        agent: worker(),
-        mode: "session",
-        task: taskMessage("parent", "worker", "over budget"),
-        context: { mode: "none" },
-      }),
-    ).rejects.toThrow(/budget reservation/);
+    const sixth = await port.spawn({
+      agentId: "worker",
+      agent: worker(),
+      mode: "session",
+      task: taskMessage("parent", "worker", "sixth"),
+      context: { mode: "none" },
+    });
+    expect(sixth.descriptor.reservedTokens).toBe(655);
+    sessions.push(sixth);
+    const reserved = (await port.list()).reduce(
+      (sum, session) => sum + (session.reservedTokens ?? 0),
+      0,
+    );
+    expect(reserved).toBeLessThanOrEqual(10_000);
     await Promise.all(sessions.map((session) => session.close()));
   });
 

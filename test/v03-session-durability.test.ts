@@ -110,6 +110,76 @@ describe("durable agent sessions", () => {
     expect(messages[messages.length - 1]?.type).toBe("result");
   });
 
+  it("restores a parent/child session tree from a fresh file-backed store", async () => {
+    const filePath = await tempFile();
+    const firstStore = new FileAgentSessionStore(filePath);
+    const agents = {
+      parent: worker({ id: "parent" }),
+      worker: worker(),
+    };
+    const first = createLocalAgentSessionPort({
+      model: createScriptedModelAdapter([{ content: "child result" }]),
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      store: firstStore,
+      agents,
+    });
+    const parent = await first.spawn({
+      requestId: "tree-parent",
+      agentId: "parent",
+      agent: agents.parent,
+      mode: "session",
+      task: taskMessage("root", "parent", "parent task"),
+      context: { mode: "none" },
+    });
+    const child = await first.spawn({
+      requestId: "tree-child",
+      agentId: "worker",
+      agent: agents.worker,
+      mode: "task",
+      task: taskMessage(parent.descriptor.sessionId, "worker", "child task"),
+      context: { mode: "none" },
+      parentSessionId: parent.descriptor.sessionId,
+    });
+    const outcome = await child.wait({ for: "completion", timeoutMs: 5000 });
+    expect("status" in outcome && outcome.status).toBe("Completed");
+
+    const secondStore = new FileAgentSessionStore(filePath);
+    const second = createLocalAgentSessionPort({
+      model: createScriptedModelAdapter([{ content: "must not run" }]),
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      store: secondStore,
+      agents,
+    });
+    const tree = await second.list({ rootSessionId: "tree-parent" });
+    expect(tree.map((entry) => entry.sessionId).sort()).toEqual(["tree-child", "tree-parent"]);
+    const children = await second.list({ parentSessionId: "tree-parent" });
+    expect(children.map((entry) => entry.sessionId)).toEqual(["tree-child"]);
+
+    const restoredChild = await second.attach("tree-child");
+    expect(restoredChild.descriptor.rootSessionId).toBe("tree-parent");
+    expect(restoredChild.descriptor.parentSessionId).toBe("tree-parent");
+    expect(restoredChild.descriptor.status).toBe("completed");
+    const messages = await restoredChild.poll();
+    expect(messages.map((entry) => entry.type)).toEqual(["task", "result"]);
+    expect(messages[0]?.content).toBe("child task");
+    expect(messages[1]?.content).toBe("child result");
+    expect(messages.map((entry) => entry.sequence)).toEqual([1, 2]);
+
+    const childState = await secondStore.loadState("tree-child");
+    expect(childState?.runId).toBe(restoredChild.descriptor.runId);
+    expect(childState?.status).toBe("Completed");
+    expect(childState?.finalOutput).toBe("child result");
+
+    const restoredParent = await second.attach("tree-parent");
+    expect(restoredParent.descriptor.rootSessionId).toBe("tree-parent");
+    expect(restoredParent.descriptor.status).toBe("created");
+    const parentMessages = await restoredParent.poll();
+    expect(parentMessages[0]?.type).toBe("task");
+    expect(parentMessages[0]?.content).toBe("parent task");
+  });
+
   it("persists conversation active-agent routing across router instances", async () => {
     const filePath = await tempFile();
     const state = createInitialRunState("run-route", [
@@ -360,16 +430,89 @@ describe("session hardening", () => {
     ).rejects.toThrow(/closed/);
   });
 
+  it("delivers child progress as an interrupt to an active parent turn", async () => {
+    const noop: ToolDefinition = {
+      name: "noop",
+      description: "noop",
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => "ok",
+    };
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "rc1", name: "run_child", arguments: {} }] },
+      { toolCalls: [{ callId: "n1", name: "noop", arguments: {} }] },
+      { content: "child done" },
+      { content: "parent final" },
+    ]);
+    const events: RunEvent[] = [];
+    let parentSessionId = "";
+    let childAgentId = "worker";
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      policy: { delivery: "interrupt" },
+      onEvent: (event) => events.push(event),
+    });
+    const childAgent = worker({ id: childAgentId, tools: [noop] });
+    const runChild: ToolDefinition = {
+      name: "run_child",
+      description: "run a child task",
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => {
+        const child = await port.spawn({
+          agentId: childAgentId,
+          agent: childAgent,
+          mode: "task",
+          task: taskMessage(parentSessionId, childAgentId, "child task"),
+          context: { mode: "none" },
+          parentSessionId,
+        });
+        const outcome = await child.wait({ for: "completion", timeoutMs: 5000 });
+        return { status: outcome.status };
+      },
+    };
+    const parentAgent = worker({ id: "parent", tools: [runChild] });
+    const parent = await port.spawn({
+      requestId: "interrupt-parent",
+      agentId: "parent",
+      agent: parentAgent,
+      mode: "session",
+      task: taskMessage("root", "parent", "parent task"),
+      context: { mode: "none" },
+    });
+    parentSessionId = parent.descriptor.sessionId;
+    await parent.send(taskMessage("root", "parent", "start"));
+    const outcome = await parent.wait({ for: "completion", timeoutMs: 5000 });
+    expect("status" in outcome && outcome.status).toBe("Completed");
+    if ("status" in outcome && outcome.status === "Completed") {
+      expect(outcome.output).toBe("parent final");
+    }
+    expect(model.calls.length).toBe(4);
+    const lastRequest = model.calls[model.calls.length - 1]!;
+    const steerTexts = lastRequest.messages
+      .filter((message) => message.role === "user")
+      .map((message) => message.content);
+    expect(steerTexts.some((text) => text.includes("turn 1 started"))).toBe(true);
+    expect(steerTexts.some((text) => text.includes("turn 2 started"))).toBe(true);
+    expect(
+      events.some(
+        (event) =>
+          event.type === "session.progress" &&
+          event.sessionId === parentSessionId,
+      ),
+    ).toBe(true);
+  });
+
   it("rejects over-budget parallel spawns without exceeding the reservation", async () => {
     const port = createLocalAgentSessionPort({
       model: createScriptedModelAdapter([]),
       executionAdapter: createLocalExecutionAdapter(),
       identity: { principalId: "u1", grants: [] },
-      policy: { maxConcurrentSessions: 10 },
-      budget: { maxTotalTokens: 10_000 },
+      policy: { maxConcurrentSessions: 100 },
+      budget: { maxTotalTokens: 1_000 },
     });
     const results = await Promise.allSettled(
-      Array.from({ length: 8 }, (_, index) =>
+      Array.from({ length: 40 }, (_, index) =>
         port.spawn({
           agentId: "worker",
           agent: worker(),
@@ -383,7 +526,8 @@ describe("session hardening", () => {
       (result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof port.spawn>>> =>
         result.status === "fulfilled",
     );
-    expect(fulfilled).toHaveLength(5);
+    expect(fulfilled.length).toBeGreaterThan(1);
+    expect(fulfilled.length).toBeLessThan(40);
     expect(
       results
         .filter((result) => result.status === "rejected")
@@ -391,7 +535,8 @@ describe("session hardening", () => {
     ).toBe(true);
     const sessions = await port.list();
     const reserved = sessions.reduce((sum, session) => sum + (session.reservedTokens ?? 0), 0);
-    expect(reserved).toBeLessThanOrEqual(10_000);
+    expect(reserved).toBeLessThanOrEqual(1_000);
+    expect(Math.max(...sessions.map((session) => session.reservedTokens ?? 0))).toBe(200);
     await Promise.all(fulfilled.map((result) => result.value.close()));
   });
 

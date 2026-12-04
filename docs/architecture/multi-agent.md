@@ -19,6 +19,9 @@ All modes use `AgentSessionPort` and typed `AgentMessage` mailboxes.
 - Ordered mailbox, send, steer, ask, answer, wait, poll, resume, restart, close.
 - Context fork (`none`, `summary`, `lastN`, `all`) with summary fallback in `all`.
 - Depth, concurrency, handoff, message-size, mailbox, and budget limits.
+- Budget reservation of 20% of remaining tokens, capped at 32K per session.
+- Parent delivery policy: `next-turn`, `interrupt`, or `manual`.
+  `interrupt` steers an active parent turn and records the progress message.
 - Identity narrowing, tenant/principal checks, and target allowlists.
 - Session events, session-tree projection, and replay-safe operation identity.
 - Crash restart: a rejected `ReplayCrashError` pauses the session, persists its
@@ -105,11 +108,14 @@ session.budget_released session=child tokens=20000
 `test/v03-session-durability.test.ts` proves:
 
 - completed sessions and their mailboxes restore from a fresh file-backed store;
+- a parent/child tree lists its root, restores the child descriptor, mailbox, and `RunState` from a fresh store instance;
 - conversation `activeAgentId` survives a fresh `ConversationRouter`;
 - a crash after the first model commit pauses the session, a fresh port
   re-attaches it, `restart()` reuses the run id, the committed model step is
   replayed, and only the uncommitted second model call runs;
-- mailbox sequence numbers survive restart and closed sessions reject sends.
+- mailbox sequence numbers survive restart and closed sessions reject sends;
+- `interrupt` delivery steers an active parent turn with child progress;
+- parallel spawns respect remaining-budget reservations.
 
 ## Migration from `createDelegationTool`
 
