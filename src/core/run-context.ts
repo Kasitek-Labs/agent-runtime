@@ -1,4 +1,5 @@
 import {
+  HandoffLoopError,
   PolicyViolationError,
   RuntimeError,
   ValidationError,
@@ -650,7 +651,7 @@ export async function settleHandoff(
   request: HandoffRequest,
 ): Promise<RunOutcome> {
   if (request.toAgentId === session.agent.id) {
-    throw new PolicyViolationError(
+    throw new HandoffLoopError(
       `Agent "${session.agent.id}" cannot hand off to itself`,
       { toAgentId: request.toAgentId },
     );

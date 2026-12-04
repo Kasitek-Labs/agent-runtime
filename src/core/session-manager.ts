@@ -25,8 +25,10 @@ import {
   type RunState,
   type SpawnRequest,
   type TelemetrySink,
+  HandoffLoopError,
   MailboxFullError,
   SessionLimitError,
+  UnknownSessionError,
   type WaitOptions,
 } from "../contracts/index.js";
 import { startAgentRun } from "./coordinator.js";
@@ -159,6 +161,7 @@ class LocalAgentSession implements AgentSessionHandle {
   private pending: Array<(value: AgentMessage | RunOutcome | undefined) => void> = [];
   private completionWaiters: Array<(value: RunOutcome | undefined) => void> = [];
   private lastOutcome?: RunOutcome;
+  private closing = false;
   private readonly questionAnswers = new Map<string, (answer: string) => void>();
 
   constructor(params: {
@@ -178,6 +181,7 @@ class LocalAgentSession implements AgentSessionHandle {
   }
 
   private async setStatus(status: AgentSessionStatus): Promise<void> {
+    if (this.closing && status !== "closed") return;
     this.descriptor.status = status;
     this.descriptor.updatedAtMs = Date.now();
     await this.store.update(this.descriptor);
@@ -248,6 +252,10 @@ class LocalAgentSession implements AgentSessionHandle {
   }
 
   private handleChildEvent(event: RunEvent): void {
+    if (this.closing) {
+      this.port.emit(event);
+      return;
+    }
     if (event.type === "run.started") void this.setStatus("running");
     if (event.type === "run.waiting") {
       void this.setStatus("waiting");
@@ -277,6 +285,16 @@ class LocalAgentSession implements AgentSessionHandle {
   private async handleOutcome(outcome: RunOutcome): Promise<void> {
     this.childState = outcome.state;
     this.lastOutcome = outcome;
+    this.descriptor.metrics = {
+      inputTokens: outcome.counters.inputTokens,
+      outputTokens: outcome.counters.outputTokens,
+      totalTokens: outcome.counters.totalTokens,
+      costUsd: outcome.counters.costUsd,
+      durationMs: Date.now() - this.descriptor.createdAtMs,
+      messages: this.messages.length,
+    };
+    this.descriptor.updatedAtMs = Date.now();
+    await this.store.update(this.descriptor);
     await this.store.saveState(this.descriptor.sessionId, outcome.state);
     if (outcome.status === "Completed") {
       await this.push(
@@ -286,7 +304,13 @@ class LocalAgentSession implements AgentSessionHandle {
           endpoint(this.descriptor.parentSessionId ?? "root", "parent", "agent"),
           "result",
           outcome.output,
-          { metadata: { finishReason: outcome.finishReason, counters: outcome.counters as unknown as JsonObject } },
+          {
+            metadata: {
+              trust: "untrusted",
+              finishReason: outcome.finishReason,
+              counters: outcome.counters as unknown as JsonObject,
+            },
+          },
         ),
       );
     } else if (outcome.status === "Failed") {
@@ -460,6 +484,7 @@ class LocalAgentSession implements AgentSessionHandle {
   }
 
   async close(): Promise<void> {
+    this.closing = true;
     this.child?.cancel("Session closed");
     await this.setStatus("closed");
     await this.store.close(this.descriptor.sessionId);
@@ -516,6 +541,13 @@ export class LocalAgentSessionPort implements AgentSessionPort {
     const agent = request.agent ?? this.opts.agents?.[request.agentId];
     if (!agent) throw new ValidationError(`Unknown agent "${request.agentId}"`);
     if (
+      request.identity?.tenantId !== undefined &&
+      this.opts.identity.tenantId !== undefined &&
+      request.identity.tenantId !== this.opts.identity.tenantId
+    ) {
+      throw new ValidationError("Cross-tenant session target is not allowed");
+    }
+    if (
       this.policy.allowedAgentIds &&
       !this.policy.allowedAgentIds.includes(request.agentId)
     ) {
@@ -524,7 +556,7 @@ export class LocalAgentSessionPort implements AgentSessionPort {
     const parent = request.parentSessionId ? await this.store.get(request.parentSessionId) : undefined;
     const depth = request.depth ?? (parent ? parent.depth + 1 : 0);
     if (depth > this.policy.maxDepth) {
-      throw new ValidationError(`Session depth ${depth} exceeds maxDepth ${this.policy.maxDepth}`);
+      throw new SessionLimitError(`Session depth ${depth} exceeds maxDepth ${this.policy.maxDepth}`);
     }
     if (this.sessions.size >= this.policy.maxConcurrentSessions) {
       throw new SessionLimitError(
@@ -618,7 +650,7 @@ export class LocalAgentSessionPort implements AgentSessionPort {
     const existing = this.sessions.get(sessionId);
     if (existing) return existing;
     const descriptor = await this.store.get(sessionId);
-    if (!descriptor) throw new ValidationError(`Unknown session "${sessionId}"`);
+    if (!descriptor) throw new UnknownSessionError(`Unknown session "${sessionId}"`);
     const agent = this.opts.agents?.[descriptor.agentId];
     if (!agent) throw new ValidationError(`Unknown agent "${descriptor.agentId}"`);
     const session = new LocalAgentSession({
@@ -652,11 +684,11 @@ export class LocalAgentSessionPort implements AgentSessionPort {
       throw new ValidationError(`Agent "${request.toAgentId}" is not an allowed handoff target`);
     }
     if (this.handoffCount >= this.policy.maxHandoffs) {
-      throw new ValidationError(`Handoff limit ${this.policy.maxHandoffs} reached`);
+      throw new SessionLimitError(`Handoff limit ${this.policy.maxHandoffs} reached`);
     }
     this.handoffCount += 1;
     const from = await this.store.get(request.fromSessionId);
-    if (!from) throw new ValidationError(`Unknown session "${request.fromSessionId}"`);
+    if (!from) throw new UnknownSessionError(`Unknown session "${request.fromSessionId}"`);
     const result: HandoffResult = {
       handoffId: crypto.randomUUID(),
       from: endpoint(from.sessionId, from.agentId, "agent"),

@@ -88,6 +88,7 @@ export function createSessionTaskTool(options: SessionTaskToolOptions): ToolDefi
         return {
           status: "Completed",
           sessionId: handle.descriptor.sessionId,
+          trust: "untrusted",
           output: outcome.output,
           counters: outcome.counters as unknown as JsonObject,
         };

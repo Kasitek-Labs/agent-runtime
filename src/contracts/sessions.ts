@@ -43,6 +43,14 @@ export interface AgentSessionDescriptor {
   depth: number;
   runId?: string;
   reservedTokens?: number;
+  metrics?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    costUsd: number;
+    durationMs: number;
+    messages: number;
+  };
   createdAtMs: number;
   updatedAtMs: number;
   labels?: JsonObject;

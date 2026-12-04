@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createA2AAgentSessionPort,
   createAgentRuntime,
+  createDelegationTool,
   HandoffSignal,
   createLocalAgentSessionPort,
   createLocalExecutionAdapter,
@@ -86,6 +87,39 @@ describe("v0.3 multi-agent sessions", () => {
       expect(second.output).toBe("second turn");
     }
     await handle.close();
+  });
+
+  it("supports the legacy delegation tool through the session facade", async () => {
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "t1", name: "delegate_worker", arguments: { prompt: "research" } }] },
+      { content: "child result" },
+      { content: "parent final" },
+    ]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: ["docs:read"] },
+    });
+    const parent: AgentDefinition = {
+      id: "parent",
+      instructions: "Delegate.",
+      model: { model: "scripted" },
+      tools: [
+        createDelegationTool({
+          name: "delegate_worker",
+          description: "delegate",
+          targetAgent: worker(),
+          sessionPort: port,
+          grants: ["docs:read"],
+        }),
+      ],
+    };
+    const result = await createAgentRuntime({
+      model,
+      defaultIdentity: { principalId: "u1", grants: ["docs:read"] },
+    }).run(parent, { prompt: "go" });
+    expect(result.status).toBe("Completed");
+    if (result.status === "Completed") expect(result.output).toBe("parent final");
   });
 
   it("exposes task delegation as a normal model tool", async () => {
@@ -345,6 +379,22 @@ describe("v0.3 multi-agent sessions", () => {
         grants: ["admin:all"],
       }),
     ).rejects.toThrow(/cannot escalate/);
+
+    const tenantPort = createLocalAgentSessionPort({
+      model: createScriptedModelAdapter([{ content: "ok" }]),
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { tenantId: "tenant-a", principalId: "u1", grants: [] },
+    });
+    await expect(
+      tenantPort.spawn({
+        agentId: "worker",
+        agent: worker(),
+        mode: "session",
+        task: taskMessage("parent", "worker", "x"),
+        context: { mode: "none" },
+        identity: { tenantId: "tenant-b", principalId: "u1", grants: [] },
+      }),
+    ).rejects.toThrow(/Cross-tenant/);
   });
 
   it("adapts a remote A2A task through AgentSessionPort", async () => {
@@ -379,6 +429,86 @@ describe("v0.3 multi-agent sessions", () => {
     if ("status" in outcome && outcome.status === "Completed") {
       expect(outcome.output).toBe("remote: hello");
     }
+  });
+
+  it("steers a running specialist session", async () => {
+    const model = createScriptedModelAdapter([
+      { content: "slow first turn", delayMs: 100 },
+      { content: "steered result" },
+    ]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+    });
+    const child = await port.spawn({
+      agentId: "worker",
+      agent: worker(),
+      mode: "session",
+      task: taskMessage("parent", "worker", "start"),
+      context: { mode: "none" },
+    });
+    await child.send(taskMessage("parent", "worker", "start"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await child.steer("focus on the second option");
+    const result = await child.wait({ for: "completion", timeoutMs: 5000 });
+    expect("status" in result && result.status).toBe("Completed");
+    await child.close();
+  });
+
+  it("runs ten concurrent task sessions within limits", async () => {
+    const model = createScriptedModelAdapter(
+      Array.from({ length: 10 }, (_, index) => ({ content: `result ${index}` })),
+    );
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      policy: { maxConcurrentSessions: 10 },
+    });
+    const handles = await Promise.all(
+      Array.from({ length: 10 }, (_, index) =>
+        port.spawn({
+          agentId: "worker",
+          agent: worker(),
+          mode: "task",
+          task: taskMessage("parent", "worker", `task ${index}`),
+          context: { mode: "none" },
+        }),
+      ),
+    );
+    const results = await Promise.all(
+      handles.map((handle) => handle.wait({ for: "completion", timeoutMs: 5000 })),
+    );
+    expect(results.every((result) => "status" in result && result.status === "Completed")).toBe(true);
+    await Promise.all(handles.map((handle) => handle.close()));
+  });
+
+  it("closes descendants when a parent session closes", async () => {
+    const model = createScriptedModelAdapter([{ content: "child" }]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+    });
+    const parent = await port.spawn({
+      agentId: "parent",
+      agent: worker({ id: "parent" }),
+      mode: "session",
+      task: taskMessage("root", "parent", "parent"),
+      context: { mode: "none" },
+    });
+    const child = await port.spawn({
+      agentId: "worker",
+      agent: worker(),
+      mode: "task",
+      task: taskMessage(parent.descriptor.sessionId, "worker", "child"),
+      context: { mode: "none" },
+      parentSessionId: parent.descriptor.sessionId,
+    });
+    await port.close(parent.descriptor.sessionId);
+    const refreshed = await port.attach(child.descriptor.sessionId);
+    expect(refreshed.descriptor.status).toBe("closed");
   });
 
   it("lists sessions for a root", async () => {
