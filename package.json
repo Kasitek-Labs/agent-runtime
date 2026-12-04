@@ -91,7 +91,8 @@
     "pack:verify": "node scripts/verify-pack.mjs",
     "verify": "pnpm check:boundaries && pnpm typecheck && pnpm build && pnpm test && pnpm pack:verify",
     "bench:context": "node scripts/bench-context.mjs",
-    "bench:sessions": "node scripts/bench-sessions.mjs"
+    "bench:sessions": "node scripts/bench-sessions.mjs",
+    "demo:multi": "node examples/multi-agent.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
