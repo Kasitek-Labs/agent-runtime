@@ -4,6 +4,7 @@ import {
   createLocalAgentSessionPort,
   createLocalExecutionAdapter,
   createScriptedModelAdapter,
+  createAskParentTool,
   createSessionTaskTool,
   type AgentDefinition,
   type AgentMessage,
@@ -135,6 +136,47 @@ describe("v0.3 multi-agent sessions", () => {
       expect(result.toAgentId).toBe("billing");
       expect(result.context).toEqual({ mode: "all" });
     }
+  });
+
+  it("lets a child ask its parent and resume with the answer", async () => {
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "q1", name: "ask_parent", arguments: { question: "Which region?" } }] },
+      { content: "Europe" },
+    ]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+    });
+    const parent = await port.spawn({
+      agentId: "parent",
+      agent: worker({ id: "parent", instructions: "Parent" }),
+      mode: "session",
+      task: taskMessage("root", "parent", "parent task"),
+      context: { mode: "none" },
+    });
+    const child = await port.spawn({
+      agentId: "worker",
+      agent: worker({ tools: [createAskParentTool()] }),
+      mode: "session",
+      task: taskMessage(parent.descriptor.sessionId, "worker", "child task"),
+      context: { mode: "none" },
+      parentSessionId: parent.descriptor.sessionId,
+    });
+    await child.send(taskMessage(parent.descriptor.sessionId, "worker", "start"));
+    const question = await parent.wait({ for: "message", timeoutMs: 5000 });
+    expect("type" in question && question.type).toBe("question");
+    if ("type" in question) {
+      expect(question.correlationId).toBeDefined();
+      await parent.answer(question.correlationId!, "Europe");
+    }
+    const outcome = await child.wait({ for: "completion", timeoutMs: 5000 });
+    expect("status" in outcome && outcome.status).toBe("Completed");
+    if ("status" in outcome && outcome.status === "Completed") {
+      expect(outcome.output).toBe("Europe");
+    }
+    await child.close();
+    await parent.close();
   });
 
   it("lists sessions for a root", async () => {
