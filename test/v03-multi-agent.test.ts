@@ -456,6 +456,33 @@ describe("v0.3 multi-agent sessions", () => {
     await child.close();
   });
 
+  it("queues a follow-up while a session turn is active", async () => {
+    const model = createScriptedModelAdapter([
+      { content: "first", delayMs: 30 },
+      { content: "second" },
+    ]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+    });
+    const child = await port.spawn({
+      agentId: "worker",
+      agent: worker(),
+      mode: "session",
+      task: taskMessage("parent", "worker", "start"),
+      context: { mode: "none" },
+    });
+    await child.send(taskMessage("parent", "worker", "first"));
+    await child.send(taskMessage("parent", "worker", "second"));
+    const result = await child.wait({ for: "completion", timeoutMs: 5000 });
+    expect("status" in result && result.status).toBe("Completed");
+    if ("status" in result && result.status === "Completed") {
+      expect(result.output).toBe("second");
+    }
+    await child.close();
+  });
+
   it("runs ten concurrent task sessions within limits", async () => {
     const model = createScriptedModelAdapter(
       Array.from({ length: 10 }, (_, index) => ({ content: `result ${index}` })),
@@ -482,6 +509,38 @@ describe("v0.3 multi-agent sessions", () => {
     );
     expect(results.every((result) => "status" in result && result.status === "Completed")).toBe(true);
     await Promise.all(handles.map((handle) => handle.close()));
+  });
+
+  it("rejects a spawn when the parent reservation would be exceeded", async () => {
+    const port = createLocalAgentSessionPort({
+      model: createScriptedModelAdapter([{ content: "ok" }, { content: "ok" }]),
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      policy: { maxConcurrentSessions: 10, reserveRatio: 0.2, reserveCapTokens: 10_000 },
+      budget: { maxTotalTokens: 10_000 },
+    });
+    const sessions = [];
+    for (let i = 0; i < 5; i += 1) {
+      sessions.push(
+        await port.spawn({
+          agentId: "worker",
+          agent: worker(),
+          mode: "session",
+          task: taskMessage("parent", "worker", `task ${i}`),
+          context: { mode: "none" },
+        }),
+      );
+    }
+    await expect(
+      port.spawn({
+        agentId: "worker",
+        agent: worker(),
+        mode: "session",
+        task: taskMessage("parent", "worker", "over budget"),
+        context: { mode: "none" },
+      }),
+    ).rejects.toThrow(/budget reservation/);
+    await Promise.all(sessions.map((session) => session.close()));
   });
 
   it("closes descendants when a parent session closes", async () => {

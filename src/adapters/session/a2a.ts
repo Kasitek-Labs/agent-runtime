@@ -101,7 +101,7 @@ export class A2AAgentSessionHandle implements AgentSessionHandle {
     };
   }
 
-  private toAgentMessage(message: A2AMessage): AgentMessage {
+  private toAgentMessage(message: A2AMessage, artifacts?: readonly ArtifactRef[]): AgentMessage {
     return {
       id: message.messageId ?? crypto.randomUUID(),
       sessionId: this.descriptor.sessionId,
@@ -110,7 +110,7 @@ export class A2AAgentSessionHandle implements AgentSessionHandle {
       type: "message",
       content: messageText(message),
       createdAtMs: Date.now(),
-      ...(message.parts ? { artifacts: this.descriptor.labels?.artifacts as unknown as ArtifactRef[] } : {}),
+      ...(artifacts && artifacts.length > 0 ? { artifacts } : {}),
     };
   }
 
@@ -154,7 +154,7 @@ export class A2AAgentSessionHandle implements AgentSessionHandle {
       } else if (messages.length > this.cursor) {
         const next = messages[this.cursor]!;
         this.cursor += 1;
-        return this.toAgentMessage(next);
+        return this.toAgentMessage(next, task.artifacts);
       } else if (task.state === "completed" || task.state === "failed" || task.state === "canceled") {
         return this.outcome(task)!;
       }
@@ -166,7 +166,7 @@ export class A2AAgentSessionHandle implements AgentSessionHandle {
   async poll(): Promise<readonly AgentMessage[]> {
     const task = await this.refresh();
     const messages = task.messages ?? [];
-    const out = messages.slice(this.cursor).map((message) => this.toAgentMessage(message));
+    const out = messages.slice(this.cursor).map((message) => this.toAgentMessage(message, task.artifacts));
     this.cursor = messages.length;
     return out;
   }
