@@ -675,6 +675,76 @@ describe("v0.3 multi-agent sessions", () => {
     await replayed.close();
   });
 
+  it("routes a conversation turn after handoff through a reference server service", async () => {
+    const store = new InMemoryAgentSessionStore();
+    const service = {
+      conversations: new Map<string, { conversationId: string; activeAgentId: string }>(),
+      async route(conversationId: string, outcome: Parameters<typeof applyHandoffToConversation>[1]) {
+        const conversation = this.conversations.get(conversationId) ?? {
+          conversationId,
+          activeAgentId: "triage",
+        };
+        const next = applyHandoffToConversation(conversation, outcome);
+        this.conversations.set(conversationId, next);
+        return next;
+      },
+      async tree(rootSessionId: string) {
+        return store.list({ rootSessionId });
+      },
+    };
+    const state = createInitialRunState("run", [{ role: "user", content: "refund please" }]);
+    const routed = await service.route("conversation-1", {
+      status: "Handoff",
+      runId: "run",
+      toAgentId: "billing",
+      context: { mode: "all" },
+      counters: state.counters,
+      state,
+    });
+    expect(routed.activeAgentId).toBe("billing");
+    expect((await service.tree("root")).length).toBe(0);
+  });
+
+  it("replays a completed task result from the store", async () => {
+    const store = new InMemoryAgentSessionStore();
+    const model = createScriptedModelAdapter([{ content: "recorded result" }]);
+    const first = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      store,
+    });
+    const handle = await first.spawn({
+      requestId: "task-replay",
+      agentId: "worker",
+      agent: worker(),
+      mode: "task",
+      task: taskMessage("parent", "worker", "start"),
+      context: { mode: "none" },
+    });
+    await handle.wait({ for: "completion", timeoutMs: 5000 });
+    const second = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      store,
+      agents: { worker: worker() },
+    });
+    const replayed = await second.spawn({
+      requestId: "task-replay",
+      agentId: "worker",
+      agent: worker(),
+      mode: "task",
+      task: taskMessage("parent", "worker", "start"),
+      context: { mode: "none" },
+    });
+    const outcome = await replayed.wait({ for: "completion", timeoutMs: 5000 });
+    expect("status" in outcome && outcome.status).toBe("Completed");
+    if ("status" in outcome && outcome.status === "Completed") {
+      expect(outcome.output).toBe("recorded result");
+    }
+  });
+
   it("restores a session tree from a durable store", async () => {
     const store = new InMemoryAgentSessionStore();
     const model = createScriptedModelAdapter([{ content: "child" }]);
@@ -714,6 +784,10 @@ describe("v0.3 multi-agent sessions", () => {
     );
     const restored = await second.attach(parent.descriptor.sessionId);
     expect(restored.descriptor.spawnOpId).toBe(`session:${parent.descriptor.sessionId}:spawn`);
+    const restoredChild = await second.attach(child.descriptor.sessionId);
+    const restoredMessages = await restoredChild.poll();
+    expect(restoredMessages[0]?.type).toBe("task");
+    expect(restoredMessages[restoredMessages.length - 1]?.type).toBe("result");
   });
 
   it("lists sessions for a root", async () => {
