@@ -1,0 +1,110 @@
+import { RuntimeError } from "./errors.js";
+import type { RunState } from "./lifecycle.js";
+import type { JsonObject, RunIdentity } from "./types.js";
+
+export interface AgentEndpoint {
+  sessionId: string;
+  agentId: string;
+  kind: "agent" | "user" | "system";
+}
+
+export type ContextFork =
+  | { mode: "none" }
+  | { mode: "summary" }
+  | { mode: "lastN"; turns: number }
+  | { mode: "all" };
+
+export interface HandoffTarget {
+  agentId: string;
+  version?: string;
+  description: string;
+  when?: string;
+  context?: ContextFork;
+  returnToParent?: boolean;
+}
+
+export interface HandoffRequest {
+  fromSessionId: string;
+  toAgentId: string;
+  version?: string;
+  reason?: string;
+  context: ContextFork;
+  returnToParent?: boolean;
+  identity?: RunIdentity;
+}
+
+export interface HandoffResult {
+  handoffId: string;
+  from: AgentEndpoint;
+  to: AgentEndpoint;
+  context: ContextFork;
+  state?: RunState;
+}
+
+export interface AgentSessionPolicy {
+  maxDepth?: number;
+  maxFanOut?: number;
+  maxConcurrentSessions?: number;
+  maxHandoffs?: number;
+  maxMessageBytes?: number;
+  maxMailbox?: number;
+  reserveRatio?: number;
+  reserveCapTokens?: number;
+}
+
+export class HandoffSignal extends RuntimeError {
+  readonly request: HandoffRequest;
+
+  constructor(request: HandoffRequest) {
+    super("HANDOFF_REQUESTED", `Handoff requested to ${request.toAgentId}`, {
+      retryable: false,
+      details: { toAgentId: request.toAgentId, fromSessionId: request.fromSessionId },
+    });
+    this.request = request;
+  }
+}
+
+export type SessionMetadata = JsonObject;
+
+export type AgentSessionMode = "task" | "session";
+export type AgentSessionStatus =
+  | "created"
+  | "running"
+  | "waiting"
+  | "paused"
+  | "idle"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "closed";
+
+export type AgentMessageType =
+  | "task"
+  | "message"
+  | "progress"
+  | "question"
+  | "answer"
+  | "result"
+  | "handoff"
+  | "error";
+
+export interface ArtifactRef {
+  id: string;
+  uri?: string;
+  mimeType?: string;
+  bytes?: number;
+}
+
+export interface AgentMessage {
+  id: string;
+  sessionId: string;
+  from: AgentEndpoint;
+  to: AgentEndpoint;
+  type: AgentMessageType;
+  content: string;
+  artifacts?: readonly ArtifactRef[];
+  metadata?: JsonObject;
+  createdAtMs: number;
+  correlationId?: string;
+  replyTo?: string;
+}

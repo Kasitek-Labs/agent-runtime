@@ -1,6 +1,7 @@
 import {
   ApprovalSuspensionSignal,
   BudgetExceededError,
+  HandoffSignal,
   PolicyViolationError,
   ReplayCrashError,
   RunCancelledError,
@@ -38,6 +39,7 @@ function isFatalToolError(err: unknown): boolean {
     err instanceof TerminalRunError ||
     err instanceof PolicyViolationError ||
     err instanceof BudgetExceededError ||
+    err instanceof HandoffSignal ||
     err instanceof ReplayCrashError
   );
 }
@@ -276,6 +278,10 @@ async function invokeToolStep(
             ...(session.deps !== undefined ? { deps: session.deps } : {}),
             ...(session.agent.metadata !== undefined ? { metadata: session.agent.metadata } : {}),
             onEvent: (event) => session.emit(event),
+            requestHandoff: async (request) => {
+              throw new HandoffSignal(request);
+            },
+            ...(session.askParent ? { askParent: session.askParent } : {}),
           });
           if (timeoutMs > 0) {
             let timeoutHandle: ReturnType<typeof setTimeout> | undefined;

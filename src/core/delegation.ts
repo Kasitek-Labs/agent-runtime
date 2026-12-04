@@ -77,6 +77,14 @@ export function createDelegationTool(options: DelegationToolOptions): ToolDefini
           counters: outcome.counters as unknown as JsonObject,
         };
       }
+      if (outcome.status === "Handoff") {
+        return {
+          status: "Handoff",
+          childRunId: outcome.runId,
+          toAgentId: outcome.toAgentId,
+          ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+        };
+      }
       return {
         status: "Waiting",
         childRunId: outcome.runId,

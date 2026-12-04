@@ -1,5 +1,6 @@
 import {
   ContextWindowExceededError,
+  HandoffSignal,
   OutputValidationError,
   RetryableOperationError,
   isTerminalStatus,
@@ -39,6 +40,7 @@ import {
   setRunStatus,
   settleCompleted,
   settleFailed,
+  settleHandoff,
   settlePaused,
   startTelemetrySpan,
   type RunSession,
@@ -826,10 +828,18 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
 
   await setRunStatus(session, "ExecutingActions");
   session.emit({ type: "step.started", runId, turn: state.turn, step: "tools" });
-  const suspended = await runActionBatch(session, response.toolCalls, 0, false);
-  session.emit({ type: "step.completed", runId, turn: state.turn, step: "tools" });
-  if (suspended) return suspended;
-  return undefined;
+  try {
+    const suspended = await runActionBatch(session, response.toolCalls, 0, false);
+    session.emit({ type: "step.completed", runId, turn: state.turn, step: "tools" });
+    if (suspended) return suspended;
+    return undefined;
+  } catch (err) {
+    if (err instanceof HandoffSignal) {
+      session.emit({ type: "step.completed", runId, turn: state.turn, step: "tools" });
+      return settleHandoff(session, err.request);
+    }
+    throw err;
+  }
 }
 
 async function recordSkippedToolCall(

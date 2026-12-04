@@ -2,16 +2,28 @@ export * from "./contracts/index.js";
 export * from "./composition/index.js";
 export {
   createDelegationTool,
+  createHandoffTool,
   createKnowledgeSearchTool,
+  createLocalAgentSessionPort,
   createRememberTool,
+  createAskParentTool,
+  createSessionTaskTool,
+  createSessionTools,
   DefaultToolLoopStrategy,
+  handoffTools,
+  InMemoryAgentSessionStore,
+  LocalAgentSessionPort,
+  withHandoffTools,
   migrateRunState,
   assertAgentCompatible,
   toPublicRunEvent,
   toPublicRunEvents,
   type DelegationToolOptions,
   type KnowledgeSearchToolOptions,
+  type LocalAgentSessionPortOptions,
   type RememberToolOptions,
+  type SessionTaskToolOptions,
+  type SessionToolSetOptions,
 } from "./core/index.js";
 export {
   assembleContext,

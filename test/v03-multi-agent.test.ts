@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import {
+  createAgentRuntime,
+  createLocalAgentSessionPort,
+  createLocalExecutionAdapter,
+  createScriptedModelAdapter,
+  createSessionTaskTool,
+  type AgentDefinition,
+  type AgentMessage,
+} from "../src/index.js";
+
+function taskMessage(sessionId: string, agentId: string, content: string): AgentMessage {
+  return {
+    id: crypto.randomUUID(),
+    sessionId,
+    from: { sessionId, agentId: "parent", kind: "agent" },
+    to: { sessionId, agentId, kind: "agent" },
+    type: "task",
+    content,
+    createdAtMs: Date.now(),
+  };
+}
+
+function worker(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
+  return {
+    id: "worker",
+    instructions: "Do the task.",
+    model: { model: "scripted", maxOutputTokens: 1000 },
+    ...overrides,
+  };
+}
+
+describe("v0.3 multi-agent sessions", () => {
+  it("runs a task as an ephemeral session and returns the result", async () => {
+    const model = createScriptedModelAdapter([{ content: "task result" }]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+    });
+    const handle = await port.spawn({
+      agentId: "worker",
+      agent: worker(),
+      mode: "task",
+      task: taskMessage("parent", "worker", "do it"),
+      context: { mode: "none" },
+    });
+    const outcome = await handle.wait({ for: "completion" });
+    expect("status" in outcome && outcome.status).toBe("Completed");
+    if ("status" in outcome && outcome.status === "Completed") {
+      expect(outcome.output).toBe("task result");
+    }
+    expect(handle.descriptor.mode).toBe("task");
+  });
+
+  it("supports a persistent specialist session with follow-up turns", async () => {
+    const model = createScriptedModelAdapter([
+      { content: "first turn" },
+      { content: "second turn" },
+    ]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+    });
+    const handle = await port.spawn({
+      agentId: "worker",
+      agent: worker(),
+      mode: "session",
+      task: taskMessage("parent", "worker", "start"),
+      context: { mode: "none" },
+    });
+    await handle.send(taskMessage("parent", "worker", "start"));
+    const first = await handle.wait({ for: "completion" });
+    expect("status" in first && first.status).toBe("Completed");
+
+    await handle.send(taskMessage("parent", "worker", "again"));
+    const second = await handle.wait({ for: "completion" });
+    expect("status" in second && second.status).toBe("Completed");
+    if ("status" in second && second.status === "Completed") {
+      expect(second.output).toBe("second turn");
+    }
+    await handle.close();
+  });
+
+  it("exposes task delegation as a normal model tool", async () => {
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "t1", name: "delegate_task", arguments: { message: "research" } }] },
+      { content: "child result" },
+      { content: "parent final" },
+    ]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      agents: { worker: worker() },
+    });
+    const parent: AgentDefinition = {
+      id: "parent",
+      instructions: "Delegate.",
+      model: { model: "scripted" },
+      tools: [createSessionTaskTool({ port, agentId: "worker", name: "delegate_task" })],
+    };
+    const result = await createAgentRuntime({ model }).run(parent, { prompt: "go" });
+    expect(result.status).toBe("Completed");
+    if (result.status === "Completed") expect(result.output).toBe("parent final");
+    expect(port.list()).resolves.toHaveLength(1);
+  });
+
+  it("hands off conversation ownership with a generated transfer tool", async () => {
+    const model = createScriptedModelAdapter([
+      {
+        toolCalls: [
+          { callId: "h1", name: "transfer_to_billing", arguments: { reason: "billing issue" } },
+        ],
+      },
+    ]);
+    const parent: AgentDefinition = {
+      id: "triage",
+      instructions: "Route.",
+      model: { model: "scripted" },
+      handoffs: [
+        {
+          agentId: "billing",
+          description: "Handles invoices and refunds.",
+          when: "the user asks about billing",
+          context: { mode: "all" },
+        },
+      ],
+    };
+    const result = await createAgentRuntime({ model }).run(parent, { prompt: "refund please" });
+    if (result.status === "Failed") console.error("HANDOFF FAILED", result.error);
+    expect(result.status).toBe("Handoff");
+    if (result.status === "Handoff") {
+      expect(result.toAgentId).toBe("billing");
+      expect(result.context).toEqual({ mode: "all" });
+    }
+  });
+
+  it("lists sessions for a root", async () => {
+    const model = createScriptedModelAdapter([{ content: "ok" }]);
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+    });
+    const handle = await port.spawn({
+      agentId: "worker",
+      agent: worker(),
+      mode: "session",
+      task: taskMessage("parent", "worker", "start"),
+      context: { mode: "none" },
+    });
+    const list = await port.list({ rootSessionId: handle.descriptor.rootSessionId });
+    expect(list.map((entry) => entry.sessionId)).toContain(handle.descriptor.sessionId);
+    await handle.close();
+  });
+});

@@ -26,6 +26,8 @@ import type {
   ToolCallRequest,
   UsageMetrics,
 } from "./types.js";
+import type { AgentSessionPolicy, HandoffRequest, HandoffTarget } from "./orchestration.js";
+
 
 export interface ToolExecutionContext {
   runId: string;
@@ -36,6 +38,8 @@ export interface ToolExecutionContext {
   signal: AbortSignal;
   idempotencyKey?: string;
   delegate?: DelegationPort;
+  requestHandoff?: (request: HandoffRequest) => Promise<never>;
+  askParent?: (question: string) => Promise<string>;
   deps?: unknown;
   metadata?: JsonObject;
   onEvent?: (event: RunEvent) => void;
@@ -147,6 +151,8 @@ export interface AgentDefinition {
   retry?: RetryConfig;
   fallbacks?: readonly ModelFallback[];
   artifacts?: ArtifactStore;
+  sessionPolicy?: AgentSessionPolicy;
+  handoffs?: readonly HandoffTarget[];
   hooks?: RuntimeHooks;
   prepareStep?: PrepareStepHook;
   stopWhen?: StopWhen;

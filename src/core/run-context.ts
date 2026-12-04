@@ -23,6 +23,7 @@ import {
   type RunOutcome,
   type RunState,
   type RunStatus,
+  type HandoffRequest,
   type SteerResult,
   type TelemetrySink,
   type TelemetrySpan,
@@ -58,6 +59,7 @@ export interface RunSession {
   readonly redactor: SecretRedactor;
   readonly contextPolicy: ResolvedContextPolicy;
   readonly deps?: unknown;
+  readonly askParent?: (question: string) => Promise<string>;
   readonly startedAtMs: number;
   pricingKnown: boolean;
   delegate?: DelegationPort;
@@ -192,6 +194,7 @@ export function createRunSession(params: {
   resumeFromState?: RunState;
   threadId?: string;
   deps?: unknown;
+  askParent?: (question: string) => Promise<string>;
 }): RunSession {
   const state = params.resumeFromState
     ? migrateRunState(params.resumeFromState)
@@ -223,6 +226,7 @@ export function createRunSession(params: {
     redactor,
     contextPolicy,
     ...(params.deps !== undefined ? { deps: params.deps } : {}),
+    ...(params.askParent ? { askParent: params.askParent } : {}),
     startedAtMs: Date.now(),
     pricingKnown: Boolean(params.agent.model.pricing ?? params.model.pricing),
     toolMap: params.toolMap ?? new Map(),
@@ -638,6 +642,34 @@ function collectCitations(session: RunSession): NonNullable<RunState["citations"
     }
   }
   return [...byId.values()];
+}
+
+export async function settleHandoff(
+  session: RunSession,
+  request: HandoffRequest,
+): Promise<RunOutcome> {
+  session.settlingTerminal = true;
+  session.state.finishReason = "stop";
+  if (!isTerminalStatus(session.state.status)) {
+    await setRunStatus(session, "Handoff");
+  }
+  session.emit({
+    type: "run.handoff",
+    runId: session.runId,
+    fromAgentId: session.agent.id,
+    toAgentId: request.toAgentId,
+    ...(request.reason !== undefined ? { reason: request.reason } : {}),
+    context: request.context,
+  });
+  return {
+    status: "Handoff",
+    runId: session.runId,
+    toAgentId: request.toAgentId,
+    ...(request.reason !== undefined ? { reason: request.reason } : {}),
+    context: request.context,
+    counters: structuredClone(session.state.counters),
+    state: structuredClone(session.state),
+  };
 }
 
 export async function settlePaused(

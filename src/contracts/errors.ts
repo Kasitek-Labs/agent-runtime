@@ -116,3 +116,4 @@ export class ResumeStateError extends RuntimeError {
     super("RESUME_STATE_INVALID", message, { retryable: false, details });
   }
 }
+

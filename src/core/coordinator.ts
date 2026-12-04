@@ -29,6 +29,7 @@ import {
 import { resumePendingApproval } from "./action-executor.js";
 import { runToolCallingLoop } from "./loop-strategy.js";
 import { buildChildRunOpId } from "./op-id.js";
+import { withHandoffTools } from "./handoff.js";
 import {
   buildInitialMessages,
   createRunSession,
@@ -55,6 +56,7 @@ export interface ExecuteRunParams {
   resumeFromState?: RunState;
   approvalDecision?: ApprovalDecision;
   deps?: unknown;
+  askParent?: (question: string) => Promise<string>;
 }
 
 function linkSignals(parent: AbortSignal, child?: AbortSignal): AbortController {
@@ -178,7 +180,7 @@ async function driveSession(
       timestampMs: Date.now(),
     });
 
-    session.toolMap = validateAgentDefinition(agent);
+    session.toolMap = validateAgentDefinition(session.agent);
     assertNotAborted(session.signal);
 
     if (resumeFromState) {
@@ -221,9 +223,10 @@ async function driveSession(
 
 export function startAgentRun(params: ExecuteRunParams): RunHandle {
   const runId = params.resumeFromState?.runId ?? params.input.runId ?? crypto.randomUUID();
+  const agent = withHandoffTools(params.agent);
   const session = createRunSession({
     runId,
-    agent: params.agent,
+    agent,
     identity: params.identity,
     model: params.model,
     executionAdapter: params.executionAdapter,
@@ -235,6 +238,7 @@ export function startAgentRun(params: ExecuteRunParams): RunHandle {
     resumeFromState: params.resumeFromState,
     ...(params.input.threadId !== undefined ? { threadId: params.input.threadId } : {}),
     ...(params.deps !== undefined ? { deps: params.deps } : {}),
+    ...(params.askParent ? { askParent: params.askParent } : {}),
   });
   session.delegate = createParentDelegationPort(session, params);
 
