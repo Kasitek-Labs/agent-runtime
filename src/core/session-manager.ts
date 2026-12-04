@@ -162,6 +162,7 @@ class LocalAgentSession implements AgentSessionHandle {
   private completionWaiters: Array<(value: RunOutcome | undefined) => void> = [];
   private lastOutcome?: RunOutcome;
   private closing = false;
+  private reservationReleased = false;
   private readonly questionAnswers = new Map<string, (answer: string) => void>();
 
   constructor(params: {
@@ -296,6 +297,9 @@ class LocalAgentSession implements AgentSessionHandle {
     this.descriptor.updatedAtMs = Date.now();
     await this.store.update(this.descriptor);
     await this.store.saveState(this.descriptor.sessionId, outcome.state);
+    if (["completed", "failed", "cancelled"].includes(outcome.status.toLowerCase())) {
+      await this.releaseReservation();
+    }
     if (outcome.status === "Completed") {
       await this.push(
         message(
@@ -483,10 +487,17 @@ class LocalAgentSession implements AgentSessionHandle {
     for (const waiter of this.pending.splice(0)) waiter(undefined);
   }
 
+  private async releaseReservation(): Promise<void> {
+    if (this.reservationReleased) return;
+    this.reservationReleased = true;
+    await this.port.releaseReservation(this.descriptor);
+  }
+
   async close(): Promise<void> {
     this.closing = true;
     this.child?.cancel("Session closed");
     await this.setStatus("closed");
+    await this.releaseReservation();
     await this.store.close(this.descriptor.sessionId);
     for (const waiter of this.pending.splice(0)) waiter(undefined);
   }
@@ -515,6 +526,7 @@ export class LocalAgentSessionPort implements AgentSessionPort {
   private readonly sessions = new Map<string, LocalAgentSession>();
   private handoffCount = 0;
   private reservedTokens = 0;
+  private readonly handoffHistory = new Map<string, string[]>();
 
   constructor(options: LocalAgentSessionPortOptions) {
     this.opts = options;
@@ -528,6 +540,20 @@ export class LocalAgentSessionPort implements AgentSessionPort {
 
   getSession(sessionId: string): LocalAgentSession | undefined {
     return this.sessions.get(sessionId);
+  }
+
+  async releaseReservation(descriptor: AgentSessionDescriptor): Promise<void> {
+    const reserved = descriptor.reservedTokens ?? 0;
+    if (reserved <= 0) return;
+    this.reservedTokens = Math.max(0, this.reservedTokens - reserved);
+    descriptor.reservedTokens = 0;
+    await this.store.update(descriptor);
+    this.emit({
+      type: "session.budget_released",
+      runId: descriptor.runId ?? descriptor.sessionId,
+      sessionId: descriptor.sessionId,
+      tokens: reserved,
+    });
   }
 
   get model(): ModelProviderPort { return this.opts.model; }
@@ -686,9 +712,17 @@ export class LocalAgentSessionPort implements AgentSessionPort {
     if (this.handoffCount >= this.policy.maxHandoffs) {
       throw new SessionLimitError(`Handoff limit ${this.policy.maxHandoffs} reached`);
     }
-    this.handoffCount += 1;
     const from = await this.store.get(request.fromSessionId);
     if (!from) throw new UnknownSessionError(`Unknown session "${request.fromSessionId}"`);
+    const history = this.handoffHistory.get(request.fromSessionId) ?? [];
+    if (history.includes(request.toAgentId)) {
+      throw new HandoffLoopError(
+        `Handoff loop detected: ${request.fromSessionId} already handed off to ${request.toAgentId}`,
+      );
+    }
+    history.push(request.toAgentId);
+    this.handoffHistory.set(request.fromSessionId, history);
+    this.handoffCount += 1;
     const result: HandoffResult = {
       handoffId: crypto.randomUUID(),
       from: endpoint(from.sessionId, from.agentId, "agent"),
