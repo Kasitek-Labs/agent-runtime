@@ -23,7 +23,7 @@ Adopt **Option 2**:
   - Fits conversation history within configured token budgets while preserving paired tool-call and tool-result protocol messages.
 - **Versioned `RunState` & State Machine:**
   - `RunState` (`schemaVersion: 1`) holds `runId`, `status`, `turn`, `messages`, `counters`, and optional `pendingApproval`.
-  - Transitions follow `07-lifecycle`: `Created → Preparing → BuildingContext → CallingModel → ExecutingActions | Waiting | Completed | Failed | Cancelled`. Explicit stop or budget exhaustion transitions any active state (`BuildingContext`, `CallingModel`, `ExecutingActions`, `Waiting`) to `Cancelled`. Terminal states are immutable against late callbacks.
+  - Transitions follow `07-lifecycle`: `Created → Preparing → BuildingContext → CallingModel → ExecutingActions | Waiting | Paused | Completed | Failed | Cancelled`. Soft budget exhaustion triggers an internal wrap-up or `Paused` outcome (see ADR 0004); only true faults transition to `Failed`. Terminal states are immutable against late callbacks.
 - **Typed Error Model:** Distinguishes retryable operation errors (`RetryableOperationError`) from terminal run failures (`TerminalRunError`, `PolicyViolationError`, `BudgetExceededError`, `ValidationError`).
 
 ## Consequences

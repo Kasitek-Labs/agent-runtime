@@ -69,9 +69,18 @@ export function createDelegationTool(options: DelegationToolOptions): ToolDefini
           reason: outcome.reason,
         };
       }
+      if (outcome.status === "Paused") {
+        return {
+          status: "Paused",
+          childRunId: outcome.runId,
+          reason: outcome.reason,
+          counters: outcome.counters as unknown as JsonObject,
+        };
+      }
       return {
         status: "Waiting",
         childRunId: outcome.runId,
+        pendingApproval: outcome.pendingApproval as unknown as JsonObject,
       };
     },
   };

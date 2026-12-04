@@ -22,6 +22,7 @@ export interface GoogleGeminiFetchOptions {
 
 type GeminiPart =
   | { text: string }
+  | { fileData: { mimeType?: string; fileUri: string } }
   | { functionCall: { id?: string; name: string; args: JsonObject } }
   | { functionResponse: { id?: string; name: string; response: JsonObject } };
 
@@ -47,22 +48,7 @@ interface GeminiResponseBody {
 function toGeminiContents(messages: readonly Message[]): GeminiContent[] {
   const contents: GeminiContent[] = [];
   for (const msg of messages) {
-    if (msg.role === "user") {
-      contents.push({ role: "user", parts: [{ text: msg.content }] });
-    } else if (msg.role === "assistant") {
-      const parts: GeminiPart[] = [];
-      if (msg.content) parts.push({ text: msg.content });
-      for (const tc of msg.toolCalls ?? []) {
-        parts.push({
-          functionCall: {
-            id: tc.callId,
-            name: tc.name,
-            args: tc.arguments,
-          },
-        });
-      }
-      contents.push({ role: "model", parts: parts.length > 0 ? parts : [{ text: "" }] });
-    } else {
+    if (msg.role === "tool") {
       const responsePayload: JsonObject =
         typeof msg.content === "object" && msg.content !== null && !Array.isArray(msg.content)
           ? msg.content
@@ -79,6 +65,44 @@ function toGeminiContents(messages: readonly Message[]): GeminiContent[] {
         prev.parts.push(part);
       } else {
         contents.push({ role: "user", parts: [part] });
+      }
+    } else if (msg.role === "assistant") {
+      const parts: GeminiPart[] = [];
+      if (msg.content) parts.push({ text: msg.content });
+      for (const tc of msg.toolCalls ?? []) {
+        parts.push({
+          functionCall: {
+            id: tc.callId,
+            name: tc.name,
+            args: tc.arguments,
+          },
+        });
+      }
+      contents.push({ role: "model", parts: parts.length > 0 ? parts : [{ text: "" }] });
+    } else if (msg.role === "system") {
+      contents.push({ role: "user", parts: [{ text: `System context:\n${msg.content}` }] });
+    } else if (msg.role === "summary") {
+      contents.push({ role: "user", parts: [{ text: `Conversation summary:\n${msg.content}` }] });
+    } else {
+      const parts = msg.parts ?? [];
+      const hasMedia = parts.some((part) => part.type === "image" || part.type === "file");
+      if (hasMedia) {
+        const mediaParts: GeminiPart[] = [];
+        if (msg.content) mediaParts.push({ text: msg.content });
+        for (const part of parts) {
+          if (part.type === "text") mediaParts.push({ text: part.text });
+          else if (part.type === "image" || part.type === "file") {
+            mediaParts.push({
+              fileData: {
+                ...(part.mimeType !== undefined ? { mimeType: part.mimeType } : {}),
+                fileUri: part.url,
+              },
+            });
+          }
+        }
+        contents.push({ role: "user", parts: mediaParts });
+      } else {
+        contents.push({ role: "user", parts: [{ text: msg.content }] });
       }
     }
   }
@@ -121,6 +145,7 @@ export class GoogleGeminiFetchAdapter implements ModelProviderPort {
     const streaming = typeof options?.onDelta === "function";
     const body: Record<string, unknown> = {
       contents: toGeminiContents(request.messages),
+      ...(request.cachedContent !== undefined ? { cachedContent: request.cachedContent } : {}),
     };
     if (request.systemInstructions) {
       body.systemInstruction = { parts: [{ text: request.systemInstructions }] };
@@ -136,9 +161,25 @@ export class GoogleGeminiFetchAdapter implements ModelProviderPort {
         },
       ];
     }
+    if (request.toolChoice !== undefined) {
+      body.toolConfig = {
+        functionCallingConfig: {
+          mode:
+            request.toolChoice === "none"
+              ? "NONE"
+              : request.toolChoice === "required"
+                ? "ANY"
+                : "AUTO",
+        },
+      };
+    }
     const generationConfig: Record<string, unknown> = {};
     if (request.temperature !== undefined) generationConfig.temperature = request.temperature;
     if (request.maxOutputTokens !== undefined) generationConfig.maxOutputTokens = request.maxOutputTokens;
+    if (request.responseFormat) {
+      generationConfig.responseMimeType = "application/json";
+      generationConfig.responseSchema = request.responseFormat.schema;
+    }
     if (Object.keys(generationConfig).length > 0) body.generationConfig = generationConfig;
 
     const action = streaming ? "streamGenerateContent?alt=sse" : "generateContent";
@@ -210,8 +251,16 @@ export class GoogleGeminiFetchAdapter implements ModelProviderPort {
           content += part.text;
           options.onDelta!({ type: "text.delta", delta: part.text });
         } else if ("functionCall" in part) {
+          const index = toolCalls.length;
+          const callId = part.functionCall.id || `gemini_call_${index}`;
+          options.onToolCallDelta?.({
+            index,
+            callId,
+            name: part.functionCall.name,
+            argumentsDelta: JSON.stringify(part.functionCall.args ?? {}),
+          });
           toolCalls.push({
-            callId: part.functionCall.id || `gemini_call_${toolCalls.length}`,
+            callId,
             name: part.functionCall.name,
             arguments: part.functionCall.args ?? {},
           });

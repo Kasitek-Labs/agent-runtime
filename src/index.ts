@@ -2,9 +2,28 @@ export * from "./contracts/index.js";
 export * from "./composition/index.js";
 export {
   createDelegationTool,
+  createKnowledgeSearchTool,
+  createRememberTool,
   DefaultToolLoopStrategy,
+  migrateRunState,
+  assertAgentCompatible,
+  toPublicRunEvent,
+  toPublicRunEvents,
   type DelegationToolOptions,
+  type KnowledgeSearchToolOptions,
+  type RememberToolOptions,
 } from "./core/index.js";
+export {
+  assembleContext,
+  buildContextWithCompaction,
+  estimateMessageTokens,
+  estimateTextTokens,
+  resolveContextEnrichment,
+  resolveContextPolicy,
+  type CompactionStats,
+  type PreparedContext,
+  type ResolvedContextPolicy,
+} from "./context/index.js";
 export {
   DEFAULT_CREDENTIAL_PATTERNS,
   createSecretRedactor,
@@ -68,6 +87,11 @@ export {
   createInMemoryKnowledgeAdapter,
   createInMemoryMemoryAdapter,
 } from "./adapters/memory/in-memory.js";
+export {
+  createOpenTelemetrySink,
+  type OtelSpanLike,
+  type OtelTracerLike,
+} from "./adapters/telemetry/otel.js";
 export {
   McpToolAdapter,
   createMcpToolAdapter,

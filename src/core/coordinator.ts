@@ -1,6 +1,7 @@
 import {
   ReplayCrashError,
   RunCancelledError,
+  ValidationError,
   type AgentDefinition,
   type ApprovalDecision,
   type ChildRunRequest,
@@ -20,9 +21,10 @@ import {
 } from "../contracts/index.js";
 import {
   assertNotAborted,
-  checkAccumulatedBudgets,
   computeChildLimits,
+  evaluateBudget,
   narrowChildIdentity,
+  resolveSafetyLimits,
 } from "../policy/index.js";
 import { resumePendingApproval } from "./action-executor.js";
 import { runToolCallingLoop } from "./loop-strategy.js";
@@ -52,6 +54,7 @@ export interface ExecuteRunParams {
   onEvent?: (event: RunEvent) => void;
   resumeFromState?: RunState;
   approvalDecision?: ApprovalDecision;
+  deps?: unknown;
 }
 
 function linkSignals(parent: AbortSignal, child?: AbortSignal): AbortController {
@@ -122,6 +125,9 @@ function createParentDelegationPort(
             input: {
               ...request.input,
               runId: childRunId,
+              ...(request.input.threadId === undefined && session.state.threadId !== undefined
+                ? { threadId: session.state.threadId }
+                : {}),
             },
             identity: childIdentity,
             model: params.model,
@@ -132,6 +138,7 @@ function createParentDelegationPort(
             strategy: params.strategy,
             signal: linked.signal,
             onEvent: params.onEvent,
+            ...(params.deps !== undefined ? { deps: params.deps } : {}),
           }),
       );
 
@@ -142,7 +149,16 @@ function createParentDelegationPort(
       session.state.counters.cachedInputTokens += childOutcome.counters.cachedInputTokens;
       session.state.counters.costUsd += childOutcome.counters.costUsd;
 
-      checkAccumulatedBudgets(session.state.counters, session.agent.limits);
+      const childBudget = evaluateBudget({
+        counters: session.state.counters,
+        limits: resolveSafetyLimits(session.agent.limits, session.agent.budget),
+        nextTurn: session.state.turn + 1,
+        elapsedMs: Date.now() - session.startedAtMs,
+        pricingKnown: session.pricingKnown,
+      });
+      if (childBudget.exhausted.length > 0) {
+        session.wrapUpReason = session.wrapUpReason ?? childBudget.exhausted[0];
+      }
       return childOutcome;
     },
   };
@@ -166,11 +182,27 @@ async function driveSession(
     assertNotAborted(session.signal);
 
     if (resumeFromState) {
-      const suspended = await resumePendingApproval(session, approvalDecision);
-      if (suspended) return suspended;
+      if (resumeFromState.status === "Waiting") {
+        const suspended = await resumePendingApproval(session, approvalDecision);
+        if (suspended) return suspended;
+      } else if (resumeFromState.status === "Paused") {
+        await setRunStatus(session, "BuildingContext");
+      } else {
+        throw new ValidationError(
+          `Cannot resume run "${resumeFromState.runId}" from status "${resumeFromState.status}"`,
+        );
+      }
     } else {
       await setRunStatus(session, "Preparing");
-      session.state.messages = buildInitialMessages(input);
+      const effectiveInput = agent.hooks?.onInput
+        ? await agent.hooks.onInput(input, {
+            runId: session.runId,
+            turn: 0,
+            identity: session.identity,
+            state: session.state,
+          })
+        : input;
+      session.state.messages = buildInitialMessages(effectiveInput);
       assertNotAborted(session.signal);
       await setRunStatus(session, "BuildingContext");
     }
@@ -201,6 +233,8 @@ export function startAgentRun(params: ExecuteRunParams): RunHandle {
     signal: params.signal,
     onEvent: params.onEvent,
     resumeFromState: params.resumeFromState,
+    ...(params.input.threadId !== undefined ? { threadId: params.input.threadId } : {}),
+    ...(params.deps !== undefined ? { deps: params.deps } : {}),
   });
   session.delegate = createParentDelegationPort(session, params);
 

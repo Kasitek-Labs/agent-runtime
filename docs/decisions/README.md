@@ -15,5 +15,6 @@ Use short numbered architecture decision records (ADRs). Status: proposed, accep
 - [ADR 0001: Module boundaries and package shape](0001-module-boundaries-and-package-shape.md)
 - [ADR 0002: Provider ports, run state, and policy enforcement](0002-provider-ports-run-state-and-policy.md)
 - [ADR 0003: Execution adapter boundary and operation identity](0003-execution-adapter-and-operation-identity.md)
+- [ADR 0004: Context lifecycle, budget policy, and memory writes](0004-context-lifecycle-and-budget-policy.md)
 
 [Documentation index](../README.md)

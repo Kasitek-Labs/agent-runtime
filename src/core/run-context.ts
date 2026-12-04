@@ -10,6 +10,9 @@ import {
   type FollowUpResult,
   type JsonObject,
   type JsonValue,
+  type LimitReason,
+  type PauseReason,
+  type RunFinishReason,
   type KnowledgePort,
   type MemoryPort,
   type Message,
@@ -27,8 +30,14 @@ import {
   type ToolDefinition,
   type UsageMetrics,
 } from "../contracts/index.js";
-import { createSecretRedactor, type SecretRedactor } from "../policy/index.js";
+import { computeCostUsd, createSecretRedactor, type SecretRedactor } from "../policy/index.js";
+import {
+  resolveContextPolicy,
+  type ResolvedContextPolicy,
+} from "../context/policy.js";
+import { estimateTextTokens } from "../context/context-engine.js";
 import { buildSteerOpId } from "./op-id.js";
+import { assertAgentCompatible, migrateRunState } from "./state.js";
 
 export class SteerInterruptSignal extends Error {
   constructor() {
@@ -47,6 +56,10 @@ export interface RunSession {
   readonly knowledge?: KnowledgePort;
   readonly telemetry?: TelemetrySink;
   readonly redactor: SecretRedactor;
+  readonly contextPolicy: ResolvedContextPolicy;
+  readonly deps?: unknown;
+  readonly startedAtMs: number;
+  pricingKnown: boolean;
   delegate?: DelegationPort;
   toolMap: ReadonlyMap<string, ToolDefinition>;
   readonly signal: AbortSignal;
@@ -57,6 +70,14 @@ export interface RunSession {
   readonly pendingFollowUps: string[];
   steerSeq: number;
   settlingTerminal: boolean;
+  wrapUpReason?: LimitReason;
+  pauseReason?: PauseReason;
+  outputAttempts: number;
+  autoContinueCount: number;
+  extraTurns: number;
+  extraToolCalls: number;
+  extraTokens: number;
+  extraCostUsd: number;
   emit(event: RunEvent): void;
   steer(message: string): Promise<SteerResult>;
   followUp(message: string): Promise<FollowUpResult>;
@@ -88,6 +109,18 @@ export function validateAgentDefinition(agent: AgentDefinition): Map<string, Too
   return toolMap;
 }
 
+export function createMessageId(prefix: string): string {
+  return `${prefix}_${crypto.randomUUID()}`;
+}
+
+function withMessageIds(messages: readonly Message[]): Message[] {
+  return messages.map((message) => {
+    const clone = structuredClone(message);
+    if (!clone.id) clone.id = createMessageId("msg");
+    return clone;
+  });
+}
+
 export function buildInitialMessages(input: RunInput): Message[] {
   const messages: Message[] = input.messages ? structuredClone([...input.messages]) : [];
   if (input.prompt !== undefined) {
@@ -96,7 +129,7 @@ export function buildInitialMessages(input: RunInput): Message[] {
   if (messages.length === 0) {
     throw new ValidationError("RunInput must provide either a prompt or at least one message");
   }
-  return messages;
+  return withMessageIds(messages);
 }
 
 function createLinkedRunController(externalSignal?: AbortSignal): AbortController {
@@ -157,12 +190,26 @@ export function createRunSession(params: {
   signal?: AbortSignal;
   onEvent?: (event: RunEvent) => void;
   resumeFromState?: RunState;
+  threadId?: string;
+  deps?: unknown;
 }): RunSession {
   const state = params.resumeFromState
-    ? structuredClone(params.resumeFromState)
-    : createInitialRunState(params.runId, []);
+    ? migrateRunState(params.resumeFromState)
+    : createInitialRunState(params.runId, [], {
+        ...(params.threadId !== undefined ? { threadId: params.threadId } : {}),
+        agentId: params.agent.id,
+        ...(params.agent.version !== undefined ? { agentVersion: params.agent.version } : {}),
+      });
+  if (params.resumeFromState) {
+    assertAgentCompatible(state, params.agent);
+  }
   const runAbortController = createLinkedRunController(params.signal);
   const redactor = createSecretRedactor(params.agent.redaction);
+  const contextPolicy = resolveContextPolicy(params.agent, params.model.capabilities);
+  if (!state.agentId) state.agentId = params.agent.id;
+  if (!state.agentVersion && params.agent.version) state.agentVersion = params.agent.version;
+  if (!state.threadId && params.threadId) state.threadId = params.threadId;
+  if (state.enrichments === undefined) state.enrichments = [];
 
   const session: RunSession = {
     runId: params.runId,
@@ -174,6 +221,10 @@ export function createRunSession(params: {
     knowledge: params.knowledge,
     telemetry: params.telemetry,
     redactor,
+    contextPolicy,
+    ...(params.deps !== undefined ? { deps: params.deps } : {}),
+    startedAtMs: Date.now(),
+    pricingKnown: Boolean(params.agent.model.pricing ?? params.model.pricing),
     toolMap: params.toolMap ?? new Map(),
     signal: runAbortController.signal,
     runAbortController,
@@ -182,6 +233,12 @@ export function createRunSession(params: {
     pendingFollowUps: [],
     steerSeq: 0,
     settlingTerminal: false,
+    outputAttempts: 0,
+    autoContinueCount: 0,
+    extraTurns: 0,
+    extraToolCalls: 0,
+    extraTokens: 0,
+    extraCostUsd: 0,
     emit(event) {
       params.onEvent?.(event);
     },
@@ -229,6 +286,7 @@ export function createRunSession(params: {
       session.emit({
         type: "run.followup_queued",
         runId: session.runId,
+        turn: session.state.turn,
         message: session.redactor.redactString(message),
         queueLength,
       });
@@ -264,6 +322,7 @@ export async function setRunStatus(session: RunSession, to: RunStatus): Promise<
   }
   const from = session.state.status;
   session.state.status = transitionRunStatus(from, to);
+  session.state.updatedAtMs = Date.now();
   await session.executionAdapter.onStateTransition?.(structuredClone(session.state));
   session.emit({
     type: "state.transition",
@@ -274,28 +333,66 @@ export async function setRunStatus(session: RunSession, to: RunStatus): Promise<
   });
 }
 
-export function recordToolResult(
+export async function recordToolResult(
   session: RunSession,
   callId: string,
   toolName: string,
   result: JsonValue,
   isError: boolean,
-): void {
+): Promise<void> {
   const scrubbed = session.redactor.redactJson(result);
+  const maxTokens =
+    session.agent.context?.maxToolResultTokens ?? session.contextPolicy.maxToolResultTokens;
+  const raw = typeof scrubbed === "string" ? scrubbed : JSON.stringify(scrubbed);
+  let content: JsonValue = scrubbed;
+  let truncated = false;
+  let artifactRef: string | undefined;
+  if (estimateTextTokens(raw) > maxTokens) {
+    const preview = raw.slice(0, Math.max(128, maxTokens * 3));
+    if (session.agent.artifacts) {
+      const stored = await session.agent.artifacts.put(scrubbed, {
+        runId: session.runId,
+        toolName,
+        callId,
+      });
+      artifactRef = stored.uri ?? stored.id;
+    }
+    content = {
+      truncated: true,
+      preview,
+      originalLength: raw.length,
+      originalType: typeof scrubbed,
+      ...(artifactRef !== undefined ? { artifactRef } : {}),
+    };
+    truncated = true;
+  }
   session.state.messages.push({
+    id: createMessageId("tool"),
     role: "tool",
     callId,
     toolName,
-    content: scrubbed,
+    content,
     isError,
   });
+  if (truncated) {
+    session.emit({
+      type: "tool.truncated",
+      runId: session.runId,
+      turn: session.state.turn,
+      callId,
+      toolName,
+      originalLength: raw.length,
+      previewLength: Math.max(128, maxTokens * 3),
+      ...(artifactRef !== undefined ? { artifactRef } : {}),
+    });
+  }
   session.emit({
     type: "tool.completed",
     runId: session.runId,
     turn: session.state.turn,
     callId,
     toolName,
-    result: scrubbed,
+    result: content,
     isError,
   });
 }
@@ -316,6 +413,7 @@ export function recordApprovalDenial(
     reason: cleanReason,
   });
   session.state.messages.push({
+    id: createMessageId("tool"),
     role: "tool",
     callId,
     toolName,
@@ -349,7 +447,7 @@ export async function flushPendingSteers(
   for (const tc of unexecutedToolCalls) {
     if (!existingToolCallIds.has(tc.callId)) {
       skippedCallIds.push(tc.callId);
-      recordToolResult(
+      await recordToolResult(
         session,
         tc.callId,
         tc.name,
@@ -374,7 +472,11 @@ export async function flushPendingSteers(
       },
       async () => cleanMsg,
     );
-    session.state.messages.push({ role: "user", content: committedMsg });
+    session.state.messages.push({
+      id: createMessageId("user"),
+      role: "user",
+      content: committedMsg,
+    });
     session.emit({
       type: "run.steered",
       runId: session.runId,
@@ -392,16 +494,38 @@ export async function flushPendingSteers(
 
 export function recordModelUsage(session: RunSession, usage: UsageMetrics): void {
   const { counters } = session.state;
+  const pricing = session.agent.model.pricing ?? session.model.pricing;
+  const computedCost = computeCostUsd(usage, pricing);
+  const costUsd = usage.costUsd ?? computedCost;
+  session.pricingKnown = costUsd !== undefined;
   counters.turns += 1;
   counters.inputTokens += usage.inputTokens;
   counters.outputTokens += usage.outputTokens;
   counters.totalTokens += usage.totalTokens;
   counters.cachedInputTokens += usage.cachedInputTokens ?? 0;
-  counters.costUsd += usage.costUsd ?? 0;
+  counters.costUsd += costUsd ?? 0;
+  session.state.updatedAtMs = Date.now();
   session.telemetry?.onMetric?.("runtime.turn.total_tokens", usage.totalTokens, {
     runId: session.runId,
     turn: session.state.turn,
   });
+  const cachedTokens = usage.cachedInputTokens ?? 0;
+  session.telemetry?.onMetric?.("runtime.turn.cached_input_tokens", cachedTokens, {
+    runId: session.runId,
+    turn: session.state.turn,
+  });
+  if (usage.inputTokens > 0) {
+    session.telemetry?.onMetric?.("runtime.turn.cache_hit_ratio", cachedTokens / usage.inputTokens, {
+      runId: session.runId,
+      turn: session.state.turn,
+    });
+  }
+  if (costUsd !== undefined) {
+    session.telemetry?.onMetric?.("runtime.turn.cost_usd", costUsd, {
+      runId: session.runId,
+      turn: session.state.turn,
+    });
+  }
 }
 
 export async function settleCancelled(session: RunSession, reason: string): Promise<RunOutcome> {
@@ -453,19 +577,30 @@ export async function settleFailed(session: RunSession, err: unknown): Promise<R
   };
 }
 
-export async function settleCompleted(session: RunSession, output: string): Promise<RunOutcome> {
+export async function settleCompleted(
+  session: RunSession,
+  output: string,
+  finishReason: RunFinishReason = "stop",
+): Promise<RunOutcome> {
   session.settlingTerminal = true;
   const cleanOutput = session.redactor.redactString(output);
   session.state.finalOutput = cleanOutput;
+  session.state.finishReason = finishReason;
+  const citations = collectCitations(session);
+  if (citations.length > 0) session.state.citations = citations;
   await setRunStatus(session, "Completed");
 
-  if (session.memory) {
+  const writePolicy = session.agent.memory?.writePolicy ?? "final-output";
+  if (session.memory && writePolicy === "final-output") {
     await session.memory.write({
       runId: session.runId,
+      ...(session.state.threadId !== undefined ? { threadId: session.state.threadId } : {}),
       tenantId: session.identity.tenantId,
       principalId: session.identity.principalId,
+      scope: session.agent.memory?.defaultScope ?? "run",
       key: "final_output",
       content: cleanOutput,
+      metadata: { idempotencyKey: `${session.runId}:final_output` },
     });
   }
 
@@ -473,13 +608,61 @@ export async function settleCompleted(session: RunSession, output: string): Prom
     type: "run.completed",
     runId: session.runId,
     output: cleanOutput,
+    finishReason,
     counters: structuredClone(session.state.counters),
+    ...(citations.length > 0 ? { citations } : {}),
   });
   return {
     status: "Completed",
     runId: session.runId,
     output: cleanOutput,
+    finishReason,
     counters: structuredClone(session.state.counters),
+    ...(citations.length > 0 ? { citations } : {}),
+    state: structuredClone(session.state),
+  };
+}
+
+function collectCitations(session: RunSession): NonNullable<RunState["citations"]> {
+  const byId = new Map<string, NonNullable<RunState["citations"]>[number]>();
+  for (const enrichment of session.state.enrichments ?? []) {
+    for (const snippet of enrichment.knowledge) {
+      if (byId.has(snippet.id)) continue;
+      byId.set(snippet.id, {
+        id: snippet.id,
+        source: snippet.source,
+        ...(snippet.title !== undefined ? { title: snippet.title } : {}),
+        ...(snippet.uri !== undefined ? { uri: snippet.uri } : {}),
+        ...(snippet.score !== undefined ? { score: snippet.score } : {}),
+      });
+    }
+  }
+  return [...byId.values()];
+}
+
+export async function settlePaused(
+  session: RunSession,
+  reason: PauseReason,
+): Promise<RunOutcome> {
+  session.settlingTerminal = true;
+  session.state.finishReason = "limit";
+  if (!isTerminalStatus(session.state.status)) {
+    await setRunStatus(session, "Paused");
+  }
+  session.emit({
+    type: "run.paused",
+    runId: session.runId,
+    turn: session.state.turn,
+    reason,
+    counters: structuredClone(session.state.counters),
+    internal: true,
+  });
+  return {
+    status: "Paused",
+    runId: session.runId,
+    reason,
+    counters: structuredClone(session.state.counters),
+    internal: true,
     state: structuredClone(session.state),
   };
 }

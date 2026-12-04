@@ -93,9 +93,11 @@ describe("Streaming credential redaction and TelemetrySink hooks", () => {
 
     expect(spans.map((s) => s.name)).toEqual([
       "context.build",
+      "context.compaction",
       "model.generate",
       "tool.execute",
       "context.build",
+      "context.compaction",
       "model.generate",
     ]);
     expect(spans.every((s) => s.ended)).toBe(true);

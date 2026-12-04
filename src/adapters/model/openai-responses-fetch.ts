@@ -20,8 +20,12 @@ export interface OpenAIResponsesFetchOptions {
   fetchImpl?: typeof fetch;
 }
 
+type ResponsesContentPart =
+  | { type: "input_text"; text: string }
+  | { type: "input_image"; image_url: string };
+
 type ResponsesInputItem =
-  | { type: "message"; role: "user" | "assistant"; content: string }
+  | { type: "message"; role: "user" | "assistant"; content: string | ResponsesContentPart[] }
   | { type: "function_call"; call_id: string; name: string; arguments: string }
   | { type: "function_call_output"; call_id: string; output: string };
 
@@ -62,8 +66,12 @@ interface ResponsesSseEvent {
 function toResponsesInput(messages: readonly Message[]): ResponsesInputItem[] {
   const items: ResponsesInputItem[] = [];
   for (const msg of messages) {
-    if (msg.role === "user") {
-      items.push({ type: "message", role: "user", content: msg.content });
+    if (msg.role === "tool") {
+      items.push({
+        type: "function_call_output",
+        call_id: msg.callId,
+        output: typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content),
+      });
     } else if (msg.role === "assistant") {
       if (msg.content) {
         items.push({ type: "message", role: "assistant", content: msg.content });
@@ -76,12 +84,26 @@ function toResponsesInput(messages: readonly Message[]): ResponsesInputItem[] {
           arguments: JSON.stringify(tc.arguments),
         });
       }
+    } else if (msg.role === "system") {
+      items.push({ type: "message", role: "user", content: `System context:\n${msg.content}` });
+    } else if (msg.role === "summary") {
+      items.push({ type: "message", role: "user", content: `Conversation summary:\n${msg.content}` });
     } else {
-      items.push({
-        type: "function_call_output",
-        call_id: msg.callId,
-        output: typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content),
-      });
+      const parts = msg.parts ?? [];
+      const hasMedia = parts.some((part) => part.type === "image" || part.type === "file");
+      if (hasMedia) {
+        const content: ResponsesContentPart[] = [];
+        if (msg.content) content.push({ type: "input_text", text: msg.content });
+        for (const part of parts) {
+          if (part.type === "text") content.push({ type: "input_text", text: part.text });
+          else if (part.type === "image" || part.type === "file") {
+            content.push({ type: "input_image", image_url: part.url });
+          }
+        }
+        items.push({ type: "message", role: "user", content });
+      } else {
+        items.push({ type: "message", role: "user", content: msg.content });
+      }
     }
   }
   return items;
@@ -137,6 +159,17 @@ export class OpenAIResponsesFetchAdapter implements ModelProviderPort {
         description: tool.description,
         parameters: tool.inputSchema,
       }));
+    }
+    if (request.toolChoice !== undefined) body.tool_choice = request.toolChoice;
+    if (request.responseFormat) {
+      body.text = {
+        format: {
+          type: "json_schema",
+          name: request.responseFormat.name ?? "output",
+          schema: request.responseFormat.schema,
+          strict: request.responseFormat.strict ?? true,
+        },
+      };
     }
     if (request.temperature !== undefined) body.temperature = request.temperature;
     if (request.maxOutputTokens !== undefined) body.max_output_tokens = request.maxOutputTokens;

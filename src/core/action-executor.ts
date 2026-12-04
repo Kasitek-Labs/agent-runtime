@@ -16,7 +16,6 @@ import {
 import {
   assertNotAborted,
   authorizeTool,
-  checkToolCallBudget,
   shouldRequireApproval,
   validateJsonSchema,
 } from "../policy/index.js";
@@ -227,7 +226,107 @@ async function invokeToolStep(
 
   let result: JsonValue;
   let isError = false;
+  const hookCtx = { runId, turn: state.turn, identity, state };
+
   try {
+    if (session.agent.hooks?.beforeTool) {
+      const decision = await session.agent.hooks.beforeTool(
+        entry.toolCall,
+        hookCtx,
+      );
+      if ("action" in decision && decision.action === "deny") {
+        isError = true;
+        result = { error: "Tool denied by hook", reason: decision.reason };
+        span.end({ toolName: entry.toolCall.name, isError: true });
+        return { actionIndex: entry.actionIndex, toolCall: entry.toolCall, result, isError };
+      }
+    }
+
+    const timeoutMs = entry.tool.timeoutMs ?? 0;
+    const timeoutController = new AbortController();
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => timeoutController.abort(new Error("Tool timed out")), timeoutMs)
+        : undefined;
+    const toolSignal =
+      timeoutMs > 0
+        ? AbortSignal.any([stepSignal, timeoutController.signal])
+        : stepSignal;
+
+    const retry = entry.tool.retry;
+    const maxAttempts = Math.max(1, retry?.maxAttempts ?? 1);
+    const baseDelay = Math.max(0, retry?.baseDelayMs ?? 250);
+    const maxDelay = Math.max(baseDelay, retry?.maxDelayMs ?? 4_000);
+
+    const runTool = async (): Promise<JsonValue> => {
+      let lastError: unknown;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          const execution = entry.tool.execute(structuredClone(entry.toolCall.arguments), {
+            runId,
+            ...(state.threadId !== undefined ? { threadId: state.threadId } : {}),
+            turn: state.turn,
+            callId: entry.toolCall.callId,
+            identity,
+            signal: toolSignal,
+            ...(entry.tool.idempotencyKey !== undefined
+              ? { idempotencyKey: entry.tool.idempotencyKey }
+              : {}),
+            delegate: session.delegate,
+            ...(session.deps !== undefined ? { deps: session.deps } : {}),
+            ...(session.agent.metadata !== undefined ? { metadata: session.agent.metadata } : {}),
+            onEvent: (event) => session.emit(event),
+          });
+          if (timeoutMs > 0) {
+            let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+            const timeoutPromise = new Promise<never>((_, reject) => {
+              timeoutHandle = setTimeout(
+                () => reject(new Error(`Tool timed out after ${timeoutMs}ms`)),
+                timeoutMs,
+              );
+            });
+            try {
+              return await Promise.race([execution, timeoutPromise]);
+            } finally {
+              if (timeoutHandle) clearTimeout(timeoutHandle);
+            }
+          }
+          return await execution;
+        } catch (err) {
+          lastError = err;
+          const timedOut =
+            timeoutMs > 0 && err instanceof Error && /timed out after/.test(err.message);
+          if (timedOut) {
+            session.emit({
+              type: "tool.timed_out",
+              runId,
+              turn: state.turn,
+              callId: entry.toolCall.callId,
+              toolName: entry.toolCall.name,
+              timeoutMs,
+            });
+          }
+          if (isFatalToolError(err) || err instanceof SteerInterruptSignal) throw err;
+          if (attempt >= maxAttempts) throw err;
+          const delay = Math.min(maxDelay, baseDelay * 2 ** (attempt - 1));
+          session.emit({
+            type: "tool.retried",
+            runId,
+            turn: state.turn,
+            callId: entry.toolCall.callId,
+            toolName: entry.toolCall.name,
+            attempt,
+            delayMs: delay,
+            reason: toErrorMessage(err),
+          });
+          if (delay > 0) {
+            await new Promise<void>((resolve) => setTimeout(resolve, delay));
+          }
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error(String(lastError));
+    };
+
     result = await executionAdapter.executeStep<JsonValue>(
       {
         opId: toolOpId,
@@ -236,16 +335,40 @@ async function invokeToolStep(
         kind: "tool",
         stateSnapshot: structuredClone(state),
       },
-      () =>
-        entry.tool.execute(structuredClone(entry.toolCall.arguments), {
-          runId,
-          turn: state.turn,
-          callId: entry.toolCall.callId,
-          identity,
-          signal: stepSignal,
-          delegate: session.delegate,
-        }),
+      runTool,
     );
+
+    if (entry.tool.outputSchema) {
+      const validation = validateJsonSchema(result, entry.tool.outputSchema);
+      if (!validation.valid) {
+        isError = true;
+        result = {
+          error: "Invalid tool output",
+          issues: validation.issues.map((issue) => ({
+            path: issue.path,
+            message: issue.message,
+          })),
+        };
+      }
+    }
+
+    if (!isError && session.agent.hooks?.afterTool) {
+      result = await session.agent.hooks.afterTool(entry.toolCall, result, hookCtx);
+    }
+
+    if (timer) clearTimeout(timer);
+    if (timeoutController.signal.aborted && !stepSignal.aborted) {
+      session.emit({
+        type: "tool.timed_out",
+        runId,
+        turn: state.turn,
+        callId: entry.toolCall.callId,
+        toolName: entry.toolCall.name,
+        timeoutMs,
+      });
+      isError = true;
+      result = { error: `Tool timed out after ${timeoutMs}ms` };
+    }
   } catch (err) {
     if (isFatalToolError(err) || err instanceof SteerInterruptSignal) {
       throw err;
@@ -271,22 +394,41 @@ async function runReadySegment(
   if (segment.length === 0) return { interruptedBySteer: false };
 
   const concurrency = Math.max(1, Math.floor(session.agent.limits?.maxConcurrentTools ?? 1));
+  const anyUnsafe = segment.some((item) => item.tool.parallelSafe === false);
 
-  // Sequential fast path keeps single-tool and maxConcurrentTools=1 behavior deterministic
-  if (concurrency === 1) {
+  // Sequential path handles concurrency=1 and any tool not marked parallelSafe.
+  if (concurrency === 1 || anyUnsafe) {
     for (const item of segment) {
       assertNotAborted(session.signal);
       if (session.pendingSteers.length > 0) {
         await flushPendingSteers(session, allToolCalls);
         return { interruptedBySteer: true };
       }
-      checkToolCallBudget(session.state.counters, session.agent.limits);
+      const maxToolCalls = session.agent.limits?.maxToolCalls;
+      if (maxToolCalls !== undefined && session.state.counters.toolCalls >= maxToolCalls) {
+        session.wrapUpReason = session.wrapUpReason ?? "tool_calls";
+        session.emit({
+          type: "run.limit_approaching",
+          runId: session.runId,
+          turn: session.state.turn,
+          reason: "tool_calls",
+          remaining: 0,
+        });
+        await recordToolResult(
+          session,
+          item.toolCall.callId,
+          item.toolCall.name,
+          { skipped: true, reason: "maxToolCalls reached" },
+          true,
+        );
+        continue;
+      }
       const { signal: stepSignal, cleanup } = createStepSignal(session);
       try {
         const outcome = await invokeToolStep(session, item, stepSignal);
         assertNotAborted(session.signal);
         session.state.counters.toolCalls += 1;
-        recordToolResult(session, outcome.toolCall.callId, outcome.toolCall.name, outcome.result, outcome.isError);
+        await recordToolResult(session, outcome.toolCall.callId, outcome.toolCall.name, outcome.result, outcome.isError);
       } catch (err) {
         if (err instanceof SteerInterruptSignal || session.pendingSteers.length > 0) {
           await flushPendingSteers(session, allToolCalls);
@@ -300,16 +442,25 @@ async function runReadySegment(
     return { interruptedBySteer: false };
   }
 
-  // Reserve budget slots upfront for the batch so parallel workers never exceed maxToolCalls
+  // Reserve budget slots upfront for the batch so parallel workers never exceed maxToolCalls.
   const maxTools = session.agent.limits?.maxToolCalls;
+  let runnable = segment;
   if (maxTools !== undefined && session.state.counters.toolCalls + segment.length > maxTools) {
-    checkToolCallBudget(
-      { ...session.state.counters, toolCalls: maxTools },
-      session.agent.limits,
-    );
+    const remaining = Math.max(0, maxTools - session.state.counters.toolCalls);
+    runnable = segment.slice(0, remaining);
+    session.wrapUpReason = session.wrapUpReason ?? "tool_calls";
+    for (const skipped of segment.slice(remaining)) {
+      await recordToolResult(
+        session,
+        skipped.toolCall.callId,
+        skipped.toolCall.name,
+        { skipped: true, reason: "maxToolCalls reached" },
+        true,
+      );
+    }
   }
 
-  const results: Array<Awaited<ReturnType<typeof invokeToolStep>> | undefined> = new Array(segment.length);
+  const results: Array<Awaited<ReturnType<typeof invokeToolStep>> | undefined> = new Array(runnable.length);
   const { signal: stepSignal, cleanup } = createStepSignal(session);
   let nextSlot = 0;
   let fatalErr: unknown;
@@ -320,9 +471,9 @@ async function runReadySegment(
       if (fatalErr !== undefined || steered || stepSignal.aborted) return;
       const slot = nextSlot;
       nextSlot += 1;
-      if (slot >= segment.length) return;
+      if (slot >= runnable.length) return;
       try {
-        results[slot] = await invokeToolStep(session, segment[slot]!, stepSignal);
+        results[slot] = await invokeToolStep(session, runnable[slot]!, stepSignal);
       } catch (err) {
         if (err instanceof SteerInterruptSignal) {
           steered = true;
@@ -335,7 +486,7 @@ async function runReadySegment(
   };
 
   try {
-    const workerCount = Math.min(concurrency, segment.length);
+    const workerCount = Math.min(concurrency, runnable.length);
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
   } finally {
     cleanup();
@@ -348,7 +499,7 @@ async function runReadySegment(
   for (const res of results) {
     if (!res) continue;
     session.state.counters.toolCalls += 1;
-    recordToolResult(session, res.toolCall.callId, res.toolCall.name, res.result, res.isError);
+    await recordToolResult(session, res.toolCall.callId, res.toolCall.name, res.result, res.isError);
   }
 
   if (steered || session.pendingSteers.length > 0) {
@@ -388,7 +539,7 @@ export async function runActionBatch(
     if (entry.kind === "immediate_error") {
       const segRes = await runReadySegment(session, readySegment.splice(0), toolCalls);
       if (segRes.interruptedBySteer) return undefined;
-      recordToolResult(session, entry.toolCall.callId, entry.toolCall.name, entry.content, true);
+      await recordToolResult(session, entry.toolCall.callId, entry.toolCall.name, entry.content, true);
       continue;
     }
 
@@ -396,7 +547,18 @@ export async function runActionBatch(
       const segRes = await runReadySegment(session, readySegment.splice(0), toolCalls);
       if (segRes.interruptedBySteer) return undefined;
 
-      checkToolCallBudget(session.state.counters, session.agent.limits);
+      const maxToolCalls = session.agent.limits?.maxToolCalls;
+      if (maxToolCalls !== undefined && session.state.counters.toolCalls >= maxToolCalls) {
+        session.wrapUpReason = session.wrapUpReason ?? "tool_calls";
+        await recordToolResult(
+          session,
+          entry.toolCall.callId,
+          entry.toolCall.name,
+          { skipped: true, reason: "maxToolCalls reached" },
+          true,
+        );
+        continue;
+      }
       const approval = await awaitToolApproval(session, entry.toolCall, entry.actionIndex);
       if (approval.steered) {
         await flushPendingSteers(session, toolCalls);

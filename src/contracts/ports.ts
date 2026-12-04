@@ -1,17 +1,25 @@
 import type { RunOutcome, RunEvent } from "./events.js";
 import type { RunState, RunStatus } from "./lifecycle.js";
 import type {
+  CommercialBudget,
   CompactionConfig,
+  ContextPolicy,
   JsonObject,
   JsonSchema,
   JsonValue,
   KnowledgeQuery,
   KnowledgeSnippet,
   MemoryEntry,
+  MemoryPolicy,
   MemoryQuery,
   Message,
+  ModelCapabilities,
   ModelConfig,
+  ModelFallback,
+  ModelPricing,
   RedactionConfig,
+  RetryConfig,
+  RetrievalConfig,
   RunIdentity,
   RunInput,
   RunLimits,
@@ -21,35 +29,132 @@ import type {
 
 export interface ToolExecutionContext {
   runId: string;
+  threadId?: string;
   turn: number;
   callId: string;
   identity: RunIdentity;
   signal: AbortSignal;
+  idempotencyKey?: string;
   delegate?: DelegationPort;
+  deps?: unknown;
+  metadata?: JsonObject;
+  onEvent?: (event: RunEvent) => void;
 }
 
 export interface ToolDefinition {
   name: string;
   description: string;
   inputSchema: JsonSchema;
+  outputSchema?: JsonSchema;
   requiredGrants?: readonly string[];
   requiresApproval?: boolean | ((args: JsonObject, identity: RunIdentity) => boolean);
+  timeoutMs?: number;
+  retry?: RetryConfig;
+  idempotencyKey?: string;
+  parallelSafe?: boolean;
   execute(args: JsonObject, ctx: ToolExecutionContext): Promise<JsonValue>;
 }
 
 export type UnauthorizedToolMode = "deny-to-model" | "fail-run";
 
+export interface HookContext {
+  runId: string;
+  turn: number;
+  identity: RunIdentity;
+  state: RunState;
+}
+
+export interface RuntimeHooks {
+  onInput?(
+    input: RunInput,
+    ctx: HookContext,
+  ): Promise<RunInput> | RunInput;
+  beforeModel?(
+    request: ModelRequest,
+    ctx: HookContext,
+  ): Promise<ModelRequest> | ModelRequest;
+  afterModel?(
+    response: ModelResponse,
+    ctx: HookContext,
+  ): Promise<ModelResponse> | ModelResponse;
+  beforeTool?(
+    call: ToolCallRequest,
+    ctx: HookContext,
+  ): Promise<ToolCallRequest | { action: "deny"; reason: string }> | ToolCallRequest | { action: "deny"; reason: string };
+  afterTool?(
+    call: ToolCallRequest,
+    result: JsonValue,
+    ctx: HookContext,
+  ): Promise<JsonValue> | JsonValue;
+  onOutput?(output: string, ctx: HookContext): Promise<string> | string;
+}
+
+export interface PrepareStepContext {
+  runId: string;
+  turn: number;
+  agent: AgentDefinition;
+  state: RunState;
+  messages: readonly Message[];
+  tools: readonly ToolDefinition[];
+  model: ModelConfig;
+}
+
+export interface PreparedStep {
+  model?: ModelConfig;
+  tools?: readonly ToolDefinition[];
+  toolChoice?: "auto" | "none" | "required";
+  systemInstructions?: string;
+  messages?: readonly Message[];
+  temperature?: number;
+  maxOutputTokens?: number;
+}
+
+export type PrepareStepHook = (
+  ctx: PrepareStepContext,
+) => Promise<PreparedStep | undefined> | PreparedStep | undefined;
+
+export interface StopWhenContext {
+  runId: string;
+  turn: number;
+  state: RunState;
+  response: ModelResponse;
+}
+
+export type StopWhen = (ctx: StopWhenContext) => boolean;
+
+export interface ArtifactStore {
+  put(
+    data: JsonValue,
+    meta: { runId: string; toolName: string; callId: string },
+  ): Promise<{ id: string; uri?: string }>;
+}
+
 export interface AgentDefinition {
   id: string;
   name?: string;
   version?: string;
+  description?: string;
   instructions: string;
   model: ModelConfig;
   tools?: readonly ToolDefinition[];
   limits?: RunLimits;
+  budget?: CommercialBudget;
+  context?: ContextPolicy;
+  retrieval?: RetrievalConfig;
+  memory?: MemoryPolicy;
+  outputSchema?: JsonSchema;
+  outputRetries?: number;
+  retry?: RetryConfig;
+  fallbacks?: readonly ModelFallback[];
+  artifacts?: ArtifactStore;
+  hooks?: RuntimeHooks;
+  prepareStep?: PrepareStepHook;
+  stopWhen?: StopWhen;
   unauthorizedToolMode?: UnauthorizedToolMode;
+  /** @deprecated Use context. */
   compaction?: CompactionConfig;
   redaction?: RedactionConfig;
+  metadata?: JsonObject;
 }
 
 export interface ToolSchemaEntry {
@@ -58,18 +163,41 @@ export interface ToolSchemaEntry {
   inputSchema: JsonSchema;
 }
 
+export interface ResponseFormat {
+  type: "json_schema";
+  name?: string;
+  schema: JsonSchema;
+  strict?: boolean;
+}
+
 export interface ModelRequest {
   provider?: string;
   model: string;
   systemInstructions: string;
   messages: readonly Message[];
   tools: readonly ToolSchemaEntry[];
+  toolChoice?: "auto" | "none" | "required";
   temperature?: number;
   maxOutputTokens?: number;
+  responseFormat?: ResponseFormat;
+  cache?: boolean;
+  cachedContent?: string;
 }
 
 export interface ModelDelta {
   type: "text.delta";
+  messageId?: string;
+  delta: string;
+}
+
+export interface ToolCallDelta {
+  index: number;
+  callId?: string;
+  name?: string;
+  argumentsDelta?: string;
+}
+
+export interface ReasoningDelta {
   delta: string;
 }
 
@@ -78,15 +206,20 @@ export interface ModelResponse {
   toolCalls: readonly ToolCallRequest[];
   finishReason: "stop" | "tool_calls" | "length" | "error";
   usage: UsageMetrics;
+  reasoning?: string;
 }
 
 export interface ModelGenerateOptions {
   signal?: AbortSignal;
   onDelta?: (delta: ModelDelta) => void;
+  onToolCallDelta?: (delta: ToolCallDelta) => void;
+  onReasoningDelta?: (delta: ReasoningDelta) => void;
 }
 
 export interface ModelProviderPort {
   readonly id: string;
+  readonly capabilities?: ModelCapabilities;
+  readonly pricing?: ModelPricing;
   generate(request: ModelRequest, options?: ModelGenerateOptions): Promise<ModelResponse>;
 }
 
@@ -107,7 +240,15 @@ export interface ApprovalDecision {
   decidedBy?: string;
 }
 
-export type ExecutionStepKind = "model" | "tool" | "approval" | "steer" | "child-run";
+export type ExecutionStepKind =
+  | "model"
+  | "tool"
+  | "approval"
+  | "steer"
+  | "child-run"
+  | "retrieval"
+  | "compaction"
+  | "output";
 
 export interface ExecutionStepContext {
   opId: string;

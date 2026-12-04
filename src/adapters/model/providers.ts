@@ -1,4 +1,4 @@
-import { TerminalRunError, type ModelProviderPort } from "../../contracts/index.js";
+import { TerminalRunError, type ModelCapabilities, type ModelPricing, type ModelProviderPort } from "../../contracts/index.js";
 import { AnthropicFetchAdapter, type AnthropicFetchOptions } from "./anthropic-fetch.js";
 import { GoogleGeminiFetchAdapter, type GoogleGeminiFetchOptions } from "./google-fetch.js";
 import { OpenAICompatibleFetchAdapter, type OpenAICompatibleFetchOptions } from "./openai-fetch.js";
@@ -23,6 +23,8 @@ export interface ModelProviderPreset {
   chatCompletionsPath?: string;
   messagesPath?: string;
   defaultHeaders?: Record<string, string>;
+  capabilities?: ModelCapabilities;
+  pricing?: ModelPricing;
 }
 
 export const BUILTIN_MODEL_PROVIDERS: Readonly<Record<string, ModelProviderPreset>> = {
@@ -31,6 +33,7 @@ export const BUILTIN_MODEL_PROVIDERS: Readonly<Record<string, ModelProviderPrese
     name: "OpenAI (Chat Completions)",
     protocol: "openai-chat",
     defaultBaseUrl: "https://api.openai.com/v1",
+    capabilities: { contextWindow: 128_000, maxOutputTokens: 16_384, supportsTools: true, supportsStructuredOutput: true },
   },
   "openai-responses": {
     id: "openai-responses",
@@ -49,12 +52,14 @@ export const BUILTIN_MODEL_PROVIDERS: Readonly<Record<string, ModelProviderPrese
     name: "Anthropic",
     protocol: "anthropic-messages",
     defaultBaseUrl: "https://api.anthropic.com",
+    capabilities: { contextWindow: 200_000, maxOutputTokens: 8_192, supportsTools: true, supportsPromptCaching: true },
   },
   google: {
     id: "google",
     name: "Google Gemini",
     protocol: "google-gemini",
     defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    capabilities: { contextWindow: 1_048_576, maxOutputTokens: 8_192, supportsTools: true, supportsStructuredOutput: true },
   },
   "google-openai": {
     id: "google-openai",
@@ -273,6 +278,27 @@ export interface CreateProviderModelAdapterOptions {
   anthropicVersion?: string;
 }
 
+function attachPresetMetadata(
+  adapter: ModelProviderPort,
+  preset: ModelProviderPreset,
+): ModelProviderPort {
+  if (preset.capabilities) {
+    Object.defineProperty(adapter, "capabilities", {
+      value: preset.capabilities,
+      configurable: true,
+      enumerable: false,
+    });
+  }
+  if (preset.pricing) {
+    Object.defineProperty(adapter, "pricing", {
+      value: preset.pricing,
+      configurable: true,
+      enumerable: false,
+    });
+  }
+  return adapter;
+}
+
 export function createProviderModelAdapter(
   options: CreateProviderModelAdapterOptions,
 ): ModelProviderPort {
@@ -302,7 +328,7 @@ export function createProviderModelAdapter(
       headers,
       fetchImpl: options.fetchImpl,
     };
-    return new AnthropicFetchAdapter(cfg);
+    return attachPresetMetadata(new AnthropicFetchAdapter(cfg), preset);
   }
 
   if (preset.protocol === "google-gemini") {
@@ -314,7 +340,7 @@ export function createProviderModelAdapter(
       headers,
       fetchImpl: options.fetchImpl,
     };
-    return new GoogleGeminiFetchAdapter(cfg);
+    return attachPresetMetadata(new GoogleGeminiFetchAdapter(cfg), preset);
   }
 
   if (preset.protocol === "openai-responses") {
@@ -325,7 +351,7 @@ export function createProviderModelAdapter(
       headers,
       fetchImpl: options.fetchImpl,
     };
-    return new OpenAIResponsesFetchAdapter(cfg);
+    return attachPresetMetadata(new OpenAIResponsesFetchAdapter(cfg), preset);
   }
 
   const cfg: OpenAICompatibleFetchOptions = {
@@ -341,5 +367,5 @@ export function createProviderModelAdapter(
     headers,
     fetchImpl: options.fetchImpl,
   };
-  return new OpenAICompatibleFetchAdapter(cfg);
+  return attachPresetMetadata(new OpenAICompatibleFetchAdapter(cfg), preset);
 }

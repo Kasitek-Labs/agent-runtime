@@ -1,5 +1,13 @@
 import { StateTransitionError } from "./errors.js";
-import type { JsonObject, Message, RunCounters } from "./types.js";
+import type {
+  Citation,
+  CompactionRecord,
+  ContextEnrichment,
+  JsonObject,
+  Message,
+  RunCounters,
+  RunFinishReason,
+} from "./types.js";
 
 export type RunStatus =
   | "Created"
@@ -8,6 +16,7 @@ export type RunStatus =
   | "CallingModel"
   | "ExecutingActions"
   | "Waiting"
+  | "Paused"
   | "Completed"
   | "Failed"
   | "Cancelled";
@@ -25,15 +34,25 @@ export const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
   "CallingModel",
   "ExecutingActions",
   "Waiting",
+  "Paused",
 ]);
 
 export const ALLOWED_TRANSITIONS: Readonly<Record<RunStatus, readonly RunStatus[]>> = {
   Created: ["Preparing", "Cancelled", "Failed"],
   Preparing: ["BuildingContext", "Cancelled", "Failed"],
-  BuildingContext: ["CallingModel", "Cancelled", "Failed"],
-  CallingModel: ["Completed", "BuildingContext", "ExecutingActions", "Waiting", "Failed", "Cancelled"],
-  ExecutingActions: ["BuildingContext", "Waiting", "Failed", "Cancelled"],
-  Waiting: ["ExecutingActions", "BuildingContext", "Failed", "Cancelled"],
+  BuildingContext: ["CallingModel", "Cancelled", "Failed", "Paused"],
+  CallingModel: [
+    "Completed",
+    "BuildingContext",
+    "ExecutingActions",
+    "Waiting",
+    "Paused",
+    "Failed",
+    "Cancelled",
+  ],
+  ExecutingActions: ["BuildingContext", "Waiting", "Paused", "Failed", "Cancelled"],
+  Waiting: ["ExecutingActions", "BuildingContext", "Paused", "Failed", "Cancelled"],
+  Paused: ["BuildingContext", "ExecutingActions", "Cancelled", "Failed"],
   Completed: [],
   Failed: [],
   Cancelled: [],
@@ -70,21 +89,42 @@ export interface RunStateErrorRecord {
 }
 
 export interface RunState {
-  schemaVersion: 1;
+  schemaVersion: 2;
   runId: string;
+  threadId?: string;
+  agentId?: string;
+  agentVersion?: string;
   status: RunStatus;
   turn: number;
   messages: Message[];
   counters: RunCounters;
   pendingApproval?: PendingApproval;
   finalOutput?: string;
+  finishReason?: RunFinishReason;
   error?: RunStateErrorRecord;
+  compaction?: CompactionRecord;
+  enrichments?: ContextEnrichment[];
+  citations?: Citation[];
+  createdAtMs: number;
+  updatedAtMs?: number;
 }
 
-export function createInitialRunState(runId: string, messages: Message[]): RunState {
+export function createInitialRunState(
+  runId: string,
+  messages: Message[],
+  options: {
+    threadId?: string;
+    agentId?: string;
+    agentVersion?: string;
+  } = {},
+): RunState {
+  const now = Date.now();
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId,
+    ...(options.threadId !== undefined ? { threadId: options.threadId } : {}),
+    ...(options.agentId !== undefined ? { agentId: options.agentId } : {}),
+    ...(options.agentVersion !== undefined ? { agentVersion: options.agentVersion } : {}),
     status: "Created",
     turn: 0,
     messages,
@@ -97,5 +137,7 @@ export function createInitialRunState(runId: string, messages: Message[]): RunSt
       cachedInputTokens: 0,
       costUsd: 0,
     },
+    createdAtMs: now,
+    updatedAtMs: now,
   };
 }

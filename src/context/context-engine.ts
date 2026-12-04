@@ -20,25 +20,57 @@ export function estimateTextTokens(text: string): number {
 
 export function estimateMessageTokens(message: Message): number {
   let tokens = 6 + estimateTextTokens(message.role);
-  if (message.role === "user") {
+  if (message.role === "user" || message.role === "system" || message.role === "summary") {
     tokens += estimateTextTokens(message.content);
-  } else if (message.role === "assistant") {
+    for (const part of message.parts ?? []) {
+      if (part.type === "text" || part.type === "reasoning") {
+        tokens += estimateTextTokens(part.text);
+      } else {
+        tokens += 256;
+      }
+    }
+    return tokens;
+  }
+  if (message.role === "assistant") {
     tokens += estimateTextTokens(message.content);
+    for (const part of message.parts ?? []) {
+      if (part.type === "text" || part.type === "reasoning") {
+        tokens += estimateTextTokens(part.text);
+      } else {
+        tokens += 256;
+      }
+    }
     if (message.toolCalls) {
       for (const tc of message.toolCalls) {
         tokens += 8 + estimateTextTokens(tc.name) + estimateTextTokens(JSON.stringify(tc.arguments));
       }
     }
-  } else if (message.role === "tool") {
+    return tokens;
+  }
+  if (message.role === "tool") {
     tokens += 6 + estimateTextTokens(message.toolName) + estimateTextTokens(JSON.stringify(message.content));
+    return tokens;
   }
   return tokens;
 }
 
+export function estimateToolSchemaTokens(tools: readonly ToolSchemaEntry[]): number {
+  return tools.reduce(
+    (sum, t) =>
+      sum +
+      8 +
+      estimateTextTokens(t.name) +
+      estimateTextTokens(t.description) +
+      estimateTextTokens(JSON.stringify(t.inputSchema)),
+    0,
+  );
+}
+
 function canonicalizeSchema(schema: JsonSchema): JsonSchema {
   const ordered: Record<string, unknown> = {};
-  for (const key of Object.keys(schema).sort()) {
-    const val = (schema as Record<string, unknown>)[key];
+  const schemaRecord = schema as Record<string, unknown>;
+  for (const key of Object.keys(schemaRecord).sort()) {
+    const val = schemaRecord[key];
     if (val === undefined) continue;
     if (key === "properties" && typeof val === "object" && val !== null) {
       const sortedProps: Record<string, JsonSchema> = {};
@@ -49,8 +81,19 @@ function canonicalizeSchema(schema: JsonSchema): JsonSchema {
         }
       }
       ordered[key] = sortedProps;
+    } else if (key === "$defs" && typeof val === "object" && val !== null) {
+      const sortedDefs: Record<string, JsonSchema> = {};
+      for (const defKey of Object.keys(val as Record<string, JsonSchema>).sort()) {
+        const defVal = (val as Record<string, JsonSchema>)[defKey];
+        if (defVal !== undefined) sortedDefs[defKey] = canonicalizeSchema(defVal);
+      }
+      ordered[key] = sortedDefs;
     } else if (key === "items" && typeof val === "object" && val !== null) {
       ordered[key] = canonicalizeSchema(val as JsonSchema);
+    } else if (key === "oneOf" || key === "anyOf" || key === "allOf") {
+      if (Array.isArray(val)) {
+        ordered[key] = val.map((item) => canonicalizeSchema(item as JsonSchema));
+      }
     } else if (key === "required" && Array.isArray(val)) {
       ordered[key] = [...val].sort();
     } else {
@@ -70,7 +113,7 @@ export function normalizeSortedToolSchemas(tools: readonly ToolDefinition[]): To
     }));
 }
 
-function groupAtomicTurns(messages: readonly Message[]): Message[][] {
+export function groupAtomicTurns(messages: readonly Message[]): Message[][] {
   const groups: Message[][] = [];
   let i = 0;
   while (i < messages.length) {
@@ -98,6 +141,10 @@ function groupAtomicTurns(messages: readonly Message[]): Message[][] {
   return groups;
 }
 
+export function isRealTurnBoundary(group: readonly Message[]): boolean {
+  return group.some((m) => m.role === "user");
+}
+
 export function assembleContext(params: {
   instructions: string;
   messages: readonly Message[];
@@ -105,50 +152,36 @@ export function assembleContext(params: {
   limits?: RunLimits;
 }): AssembledContext {
   const tools = normalizeSortedToolSchemas(params.authorizedTools);
-  const prefixTokens =
-    estimateTextTokens(params.instructions) +
-    tools.reduce(
-      (sum, t) =>
-        sum + 8 + estimateTextTokens(t.name) + estimateTextTokens(t.description) + estimateTextTokens(JSON.stringify(t.inputSchema)),
-      0,
-    );
+  const prefixTokens = estimateTextTokens(params.instructions) + estimateToolSchemaTokens(tools);
 
   const groups = groupAtomicTurns(params.messages);
-  const maxContextTokens = params.limits?.contextMaxTokens;
-
-  if (maxContextTokens === undefined) {
-    const messages = groups.flat();
-    const msgTokens = messages.reduce((sum, m) => sum + estimateMessageTokens(m), 0);
-    return {
-      systemInstructions: params.instructions,
-      tools,
-      messages,
-      estimatedInputTokens: prefixTokens + msgTokens,
-    };
-  }
-
-  const remainingBudget = Math.max(0, maxContextTokens - prefixTokens);
-  const selectedGroups: Message[][] = [];
-  let usedTokens = 0;
-
-  // Keep most recent groups first; always retain at least the latest group so the current turn is never dropped
-  for (let idx = groups.length - 1; idx >= 0; idx -= 1) {
-    const grp = groups[idx]!;
-    const grpTokens = grp.reduce((sum, m) => sum + estimateMessageTokens(m), 0);
-    if (selectedGroups.length === 0 || usedTokens + grpTokens <= remainingBudget) {
-      selectedGroups.push(grp);
-      usedTokens += grpTokens;
-    } else {
-      break;
-    }
-  }
-
-  selectedGroups.reverse();
-  const messages = selectedGroups.flat();
+  // Deprecated: this helper no longer drops history. Runtime assembly goes
+  // through buildContextWithCompaction, which emits events for every drop.
+  const messages = groups.flat();
+  const msgTokens = messages.reduce((sum, m) => sum + estimateMessageTokens(m), 0);
   return {
     systemInstructions: params.instructions,
     tools,
     messages,
-    estimatedInputTokens: prefixTokens + usedTokens,
+    estimatedInputTokens: prefixTokens + msgTokens,
   };
+}
+
+export function insertBeforeMessageId(
+  messages: readonly Message[],
+  messageId: string | undefined,
+  insertion: Message,
+): Message[] {
+  const out = structuredClone([...messages]);
+  if (!messageId) {
+    out.push(insertion);
+    return out;
+  }
+  const index = out.findIndex((m) => m.id === messageId);
+  if (index === -1) {
+    out.push(insertion);
+    return out;
+  }
+  out.splice(index, 0, insertion);
+  return out;
 }

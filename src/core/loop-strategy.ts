@@ -1,30 +1,283 @@
-import { buildContextWithCompaction } from "../context/index.js";
 import {
+  ContextWindowExceededError,
+  OutputValidationError,
+  RetryableOperationError,
   isTerminalStatus,
   type ExecutionStrategy,
-  type Message,
+  type LimitReason,
+  type ModelFallback,
+  type ModelRequest,
   type ModelResponse,
+  type Message,
+  type PauseReason,
+  type PreparedStep,
+  type ToolDefinition,
   type RunOutcome,
   type StrategyExecutionContext,
+  type ToolCallRequest,
 } from "../contracts/index.js";
 import {
+  buildContextWithCompaction,
+  groupAtomicTurns,
+  resolveContextEnrichment,
+} from "../context/index.js";
+import {
   assertNotAborted,
-  checkAccumulatedBudgets,
-  checkPreTurnBudgets,
+  evaluateBudget,
   filterAuthorizedTools,
+  resolveSafetyLimits,
+  validateJsonSchema,
 } from "../policy/index.js";
 import { runActionBatch } from "./action-executor.js";
-import { buildModelOpId } from "./op-id.js";
+import { buildModelOpId, buildRetrievalOpId } from "./op-id.js";
 import {
   SteerInterruptSignal,
+  createMessageId,
   createStepSignal,
   flushPendingSteers,
   recordModelUsage,
   setRunStatus,
   settleCompleted,
+  settleFailed,
+  settlePaused,
   startTelemetrySpan,
   type RunSession,
 } from "./run-context.js";
+
+function hashString(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+function limitToPauseReason(reason: LimitReason): PauseReason {
+  switch (reason) {
+    case "turns":
+      return "turn_limit";
+    case "input_tokens":
+    case "output_tokens":
+    case "total_tokens":
+      return "token_limit";
+    case "cost":
+      return "cost_limit";
+    case "duration":
+      return "duration_limit";
+    case "tool_calls":
+      return "turn_limit";
+  }
+}
+
+function isRetryable(err: unknown): boolean {
+  return (
+    err instanceof RetryableOperationError ||
+    (typeof err === "object" &&
+      err !== null &&
+      "retryable" in err &&
+      (err as { retryable?: unknown }).retryable === true)
+  );
+}
+
+function isContextOverflow(err: unknown): boolean {
+  if (err instanceof ContextWindowExceededError) return true;
+  const message = err instanceof Error ? err.message : String(err);
+  return /context (window|length)|too many tokens|maximum context/i.test(message);
+}
+
+async function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new SteerInterruptSignal());
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function fallbackModels(agentModel: RunSession["agent"]["model"], fallbacks: readonly ModelFallback[] | undefined): ModelFallback[] {
+  const configured = fallbacks ?? agentModel.fallbacks ?? [];
+  const seen = new Set<string>([agentModel.model]);
+  const out: ModelFallback[] = [];
+  for (const fallback of configured) {
+    const key = `${fallback.provider ?? ""}:${fallback.model}`;
+    if (seen.has(fallback.model)) continue;
+    seen.add(key);
+    out.push(fallback);
+  }
+  return out;
+}
+
+function shrinkMessages(messages: ModelRequest["messages"]): ModelRequest["messages"] {
+  const groups = groupAtomicTurns(messages);
+  const keep = Math.max(1, Math.floor(groups.length * 0.6));
+  return groups.slice(Math.max(0, groups.length - keep)).flat();
+}
+
+async function generateWithRetry(
+  session: RunSession,
+  request: ModelRequest,
+  options: Parameters<RunSession["model"]["generate"]>[1],
+): Promise<ModelResponse> {
+  const retry = session.agent.retry ?? session.agent.model.retry;
+  const maxAttempts = Math.max(1, retry?.maxAttempts ?? 3);
+  const baseDelay = Math.max(0, retry?.baseDelayMs ?? 500);
+  const maxDelay = Math.max(baseDelay, retry?.maxDelayMs ?? 8_000);
+  const models: Array<{ provider?: string; model: string }> = [
+    { ...(request.provider !== undefined ? { provider: request.provider } : {}), model: request.model },
+    ...fallbackModels(session.agent.model, session.agent.fallbacks).map((fallback) => ({
+      ...(fallback.provider !== undefined ? { provider: fallback.provider } : {}),
+      model: fallback.model,
+    })),
+  ];
+
+  let lastError: unknown;
+  for (let modelIndex = 0; modelIndex < models.length; modelIndex += 1) {
+    const target = models[modelIndex]!;
+    let currentRequest: ModelRequest = {
+      ...request,
+      ...(target.provider !== undefined ? { provider: target.provider } : { provider: undefined }),
+      model: target.model,
+    };
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const timeoutMs = session.agent.model.timeoutMs;
+      const timeoutSignal = timeoutMs !== undefined && timeoutMs > 0
+        ? AbortSignal.timeout(timeoutMs)
+        : undefined;
+      const callOptions = timeoutSignal
+        ? {
+            ...options,
+            signal:
+              options?.signal !== undefined
+                ? AbortSignal.any([options.signal, timeoutSignal])
+                : timeoutSignal,
+          }
+        : options;
+      try {
+        return await session.model.generate(currentRequest, callOptions);
+      } catch (err) {
+        if (timeoutSignal?.aborted && !options?.signal?.aborted) {
+          lastError = new RetryableOperationError(`Model call timed out after ${timeoutMs}ms`);
+          if (attempt >= maxAttempts) break;
+          const delay = Math.min(maxDelay, baseDelay * 2 ** (attempt - 1));
+          session.emit({
+            type: "run.retried",
+            runId: session.runId,
+            turn: session.state.turn,
+            attempt,
+            delayMs: delay,
+            reason: "model_timeout",
+          });
+          await sleep(delay, session.signal);
+          continue;
+        }
+        lastError = err;
+        if (err instanceof SteerInterruptSignal || session.signal.aborted) throw err;
+
+        if (isContextOverflow(err) && attempt < maxAttempts) {
+          currentRequest = { ...currentRequest, messages: shrinkMessages(currentRequest.messages) };
+          session.emit({
+            type: "run.retried",
+            runId: session.runId,
+            turn: session.state.turn,
+            attempt,
+            delayMs: 0,
+            reason: "context_overflow",
+          });
+          continue;
+        }
+
+        if (!isRetryable(err) || attempt >= maxAttempts) break;
+
+        const delay = Math.min(maxDelay, baseDelay * 2 ** (attempt - 1));
+        session.emit({
+          type: "run.retried",
+          runId: session.runId,
+          turn: session.state.turn,
+          attempt,
+          delayMs: delay,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+        await sleep(delay, session.signal);
+      }
+    }
+
+    if (modelIndex < models.length - 1) {
+      const next = models[modelIndex + 1]!;
+      session.emit({
+        type: "run.fallback",
+        runId: session.runId,
+        turn: session.state.turn,
+        fromModel: target.model,
+        toModel: next.model,
+        reason: lastError instanceof Error ? lastError.message : String(lastError),
+      });
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+function withBudgetExtensions(
+  base: ReturnType<typeof resolveSafetyLimits>,
+  session: RunSession,
+): ReturnType<typeof resolveSafetyLimits> {
+  return {
+    ...base,
+    maxTurns: base.maxTurns + session.extraTurns,
+    maxToolCalls: base.maxToolCalls + session.extraToolCalls,
+    ...(base.maxInputTokens !== undefined
+      ? { maxInputTokens: base.maxInputTokens + session.extraTokens }
+      : {}),
+    ...(base.maxOutputTokens !== undefined
+      ? { maxOutputTokens: base.maxOutputTokens + session.extraTokens }
+      : {}),
+    ...(base.maxTotalTokens !== undefined
+      ? { maxTotalTokens: base.maxTotalTokens + session.extraTokens }
+      : {}),
+    ...(base.maxCostUsd !== undefined
+      ? { maxCostUsd: base.maxCostUsd + session.extraCostUsd }
+      : {}),
+  };
+}
+
+function chooseWrapUpReason(budget: ReturnType<typeof evaluateBudget>): LimitReason | undefined {
+  return budget.exhausted[0] ?? budget.approaching[0];
+}
+
+function applyPreparedStep(
+  base: {
+    model: RunSession["agent"]["model"];
+    tools: readonly ToolDefinition[];
+    instructions: string;
+    messages: readonly Message[];
+    toolChoice: "auto" | "none" | "required";
+    temperature?: number;
+    maxOutputTokens?: number;
+  },
+  prepared: PreparedStep | undefined,
+): typeof base {
+  if (!prepared) return base;
+  return {
+    model: prepared.model ?? base.model,
+    tools: prepared.tools ?? base.tools,
+    instructions: prepared.systemInstructions ?? base.instructions,
+    messages: prepared.messages ?? base.messages,
+    toolChoice: prepared.toolChoice ?? base.toolChoice,
+    ...(prepared.temperature !== undefined ? { temperature: prepared.temperature } : {}),
+    ...(prepared.maxOutputTokens !== undefined
+      ? { maxOutputTokens: prepared.maxOutputTokens }
+      : {}),
+  };
+}
 
 export async function runLoopIteration(session: RunSession): Promise<RunOutcome | undefined> {
   const { runId, state, agent, identity, model, executionAdapter } = session;
@@ -35,29 +288,237 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
   }
 
   const nextTurn = state.turn + 1;
-  checkPreTurnBudgets(state.counters, agent.limits, nextTurn);
+  let limits = withBudgetExtensions(
+    resolveSafetyLimits(agent.limits, agent.budget),
+    session,
+  );
+  let budget = evaluateBudget({
+    counters: state.counters,
+    limits,
+    nextTurn,
+    elapsedMs: Date.now() - session.startedAtMs,
+    pricingKnown: session.pricingKnown,
+  });
+
+  if (
+    budget.exhausted.length > 0 &&
+    agent.budget?.onExhausted === "auto-continue" &&
+    session.autoContinueCount < (agent.budget.autoContinueMax ?? 3)
+  ) {
+    const extension = agent.budget.autoContinueTokens ?? 100_000;
+    session.autoContinueCount += 1;
+    session.extraTurns += agent.budget.autoContinueTurns ?? 25;
+    session.extraToolCalls += agent.budget.autoContinueToolCalls ?? 50;
+    session.extraTokens += extension;
+    session.extraCostUsd += agent.budget.autoContinueCostUsd ?? 0;
+    limits = withBudgetExtensions(resolveSafetyLimits(agent.limits, agent.budget), session);
+    budget = evaluateBudget({
+      counters: state.counters,
+      limits,
+      nextTurn,
+      elapsedMs: Date.now() - session.startedAtMs,
+      pricingKnown: session.pricingKnown,
+    });
+    session.emit({
+      type: "run.auto_continued",
+      runId,
+      turn: state.turn,
+      reason: "budget",
+      count: session.autoContinueCount,
+      extension,
+      internal: true,
+    });
+  }
+
+  if (budget.exhausted.length > 0) {
+    if (session.wrapUpReason !== undefined || session.agent.budget?.onExhausted === "pause") {
+      return settlePaused(session, limitToPauseReason(budget.exhausted[0]!));
+    }
+  }
+  const wrapUp = chooseWrapUpReason(budget);
+  if (wrapUp && session.wrapUpReason === undefined) {
+    session.wrapUpReason = wrapUp;
+    session.emit({
+      type: "run.wrapup_started",
+      runId,
+      turn: state.turn,
+      reason: wrapUp,
+      internal: true,
+    });
+  } else if (budget.approaching.length > 0) {
+    session.emit({
+      type: "run.limit_approaching",
+      runId,
+      turn: state.turn,
+      reason: budget.approaching[0]!,
+      remaining: budget.remainingTurns,
+    });
+  }
 
   state.turn = nextTurn;
   session.emit({ type: "turn.started", runId, turn: state.turn });
+  session.emit({ type: "step.started", runId, turn: state.turn, step: "context" });
+
+  const authorizedTools = filterAuthorizedTools(agent.tools ?? [], identity);
+  let step = applyPreparedStep(
+    {
+      model: agent.model,
+      tools: authorizedTools,
+      instructions: agent.instructions,
+      messages: state.messages,
+      toolChoice: session.wrapUpReason ? "none" : "auto",
+      ...(agent.model.temperature !== undefined ? { temperature: agent.model.temperature } : {}),
+      ...(agent.model.maxOutputTokens !== undefined
+        ? { maxOutputTokens: agent.model.maxOutputTokens }
+        : {}),
+    },
+    agent.prepareStep
+      ? await agent.prepareStep({
+          runId,
+          turn: state.turn,
+          agent,
+          state,
+          messages: state.messages,
+          tools: authorizedTools,
+          model: agent.model,
+        })
+      : undefined,
+  );
+
+  const latestUser = [...state.messages].reverse().find((message): message is Extract<Message, { role: "user" }> => message.role === "user");
+  let enrichment = latestUser?.id
+    ? state.enrichments?.find((entry) => entry.forMessageId === latestUser.id)
+    : undefined;
+
+  const retrievalMode = agent.retrieval?.mode ?? "once-per-input";
+  if (
+    latestUser &&
+    (session.memory || session.knowledge) &&
+    (retrievalMode === "every-turn" || !enrichment)
+  ) {
+    const messageId = latestUser.id ?? createMessageId("user");
+    const opId = buildRetrievalOpId(runId, messageId, hashString(latestUser.content));
+    const retrievalSpan = startTelemetrySpan(session, "context.retrieval", {
+      runId,
+      turn: state.turn,
+      messageId,
+    });
+    try {
+      enrichment = await executionAdapter.executeStep(
+        {
+          opId,
+          runId,
+          turn: state.turn,
+          kind: "retrieval",
+          stateSnapshot: structuredClone(state),
+        },
+        () =>
+          resolveContextEnrichment({
+            runId,
+            ...(state.threadId !== undefined ? { threadId: state.threadId } : {}),
+            identity,
+            queryText: latestUser.content,
+            forMessageId: messageId,
+            ...(session.memory ? { memory: session.memory } : {}),
+            ...(session.knowledge ? { knowledge: session.knowledge } : {}),
+            ...(agent.retrieval ? { retrieval: agent.retrieval } : {}),
+          }),
+      );
+      state.enrichments = [
+        ...(state.enrichments ?? []).filter((entry) => entry.forMessageId !== messageId),
+        enrichment,
+      ];
+      session.emit({
+        type: "context.retrieval",
+        runId,
+        turn: state.turn,
+        enrichmentId: enrichment.id,
+        messageId,
+        memoryCount: enrichment.memory.length,
+        knowledgeCount: enrichment.knowledge.length,
+        estimatedTokens: enrichment.estimatedTokens,
+      });
+      retrievalSpan.end({
+        memoryCount: enrichment.memory.length,
+        knowledgeCount: enrichment.knowledge.length,
+        estimatedTokens: enrichment.estimatedTokens,
+      });
+    } catch (err) {
+      retrievalSpan.end({ error: true });
+      const memoryRequired = agent.retrieval?.memory?.required === true;
+      const knowledgeRequired = agent.retrieval?.knowledge?.required === true;
+      session.emit({
+        type: "context.retrieval_failed",
+        runId,
+        turn: state.turn,
+        messageId,
+        reason: err instanceof Error ? err.message : String(err),
+        required: memoryRequired || knowledgeRequired,
+      });
+      if (memoryRequired || knowledgeRequired) throw err;
+      enrichment = undefined;
+    }
+  }
 
   const ctxSpan = startTelemetrySpan(session, "context.build", { runId, turn: state.turn });
-  const authorizedTools = filterAuthorizedTools(agent.tools ?? [], identity);
+  const compactionSpan = startTelemetrySpan(session, "context.compaction", {
+    runId,
+    turn: state.turn,
+  });
   const assembled = await buildContextWithCompaction({
     runId,
+    turn: state.turn,
     identity,
-    instructions: agent.instructions,
-    messages: state.messages,
-    authorizedTools,
-    limits: agent.limits,
-    compaction: agent.compaction,
-    memory: session.memory,
-    knowledge: session.knowledge,
+    instructions: step.instructions,
+    messages: step.messages,
+    authorizedTools: session.wrapUpReason ? [] : step.tools,
+    agent,
+    modelCapabilities: model.capabilities,
+    ...(enrichment ? { enrichment } : {}),
+    ...(state.compaction ? { compactionRecord: state.compaction } : {}),
+    executionAdapter,
+    wrapUp: session.wrapUpReason !== undefined,
   });
   ctxSpan.end({
     estimatedInputTokens: assembled.estimatedInputTokens,
     compacted: assembled.compactionStats.compacted,
+    ...(assembled.compactionStats.usageRatio !== undefined
+      ? { usageRatio: assembled.compactionStats.usageRatio }
+      : {}),
+  });
+  compactionSpan.end({
+    trigger: assembled.compactionStats.trigger,
+    compacted: assembled.compactionStats.compacted,
+    tokensBefore: assembled.compactionStats.tokensBefore,
+    tokensAfter: assembled.compactionStats.tokensAfter,
+    summary: assembled.compactionStats.summary,
+    truncated: assembled.compactionStats.truncated,
   });
 
+  const preCallBudget = evaluateBudget({
+    counters: state.counters,
+    limits,
+    nextTurn: state.turn,
+    elapsedMs: Date.now() - session.startedAtMs,
+    estimatedNextInputTokens: assembled.estimatedInputTokens,
+    pricingKnown: session.pricingKnown,
+  });
+  if (preCallBudget.exhausted.length > 0) {
+    return settlePaused(session, limitToPauseReason(preCallBudget.exhausted[0]!));
+  }
+  if (preCallBudget.approaching.length > 0 && session.wrapUpReason === undefined) {
+    session.wrapUpReason = preCallBudget.approaching[0]!;
+    session.emit({
+      type: "run.wrapup_started",
+      runId,
+      turn: state.turn,
+      reason: session.wrapUpReason,
+    });
+  }
+
+  if (assembled.compaction) {
+    state.compaction = assembled.compaction;
+  }
   if (assembled.compactionStats.compacted) {
     session.emit({
       type: "context.compacted",
@@ -67,6 +528,21 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
       prunedToolOutputs: assembled.compactionStats.prunedToolOutputs,
       tokensBefore: assembled.compactionStats.tokensBefore,
       tokensAfter: assembled.compactionStats.tokensAfter,
+      summary: assembled.compactionStats.summary,
+      truncated: assembled.compactionStats.truncated,
+    });
+  }
+  session.emit({ type: "step.completed", runId, turn: state.turn, step: "context" });
+  if (assembled.compactionStats.contextWindow !== undefined) {
+    session.emit({
+      type: "context.usage",
+      runId,
+      turn: state.turn,
+      contextWindow: assembled.compactionStats.contextWindow,
+      usableTokens: assembled.compactionStats.usableTokens ?? 0,
+      estimatedInputTokens: assembled.estimatedInputTokens,
+      usageRatio: assembled.compactionStats.usageRatio ?? 0,
+      trigger: assembled.compactionStats.trigger,
     });
   }
 
@@ -78,11 +554,21 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     return undefined;
   }
 
+  session.emit({ type: "step.started", runId, turn: state.turn, step: "model" });
+  const assistantMessageId = createMessageId("asst");
+  session.emit({
+    type: "message.started",
+    runId,
+    turn: state.turn,
+    messageId: assistantMessageId,
+    role: "assistant",
+  });
+
   const modelOpId = buildModelOpId(runId, state.turn);
   const modelSpan = startTelemetrySpan(session, "model.generate", {
     runId,
     turn: state.turn,
-    model: agent.model.model,
+    model: step.model.model,
     opId: modelOpId,
   });
   const { signal: stepSignal, cleanup } = createStepSignal(session);
@@ -92,10 +578,45 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
         type: "text.delta",
         runId,
         turn: state.turn,
+        messageId: assistantMessageId,
         delta: cleanDelta,
       });
     }
   });
+
+  const request: ModelRequest = {
+    ...(step.model.provider !== undefined ? { provider: step.model.provider } : {}),
+    model: step.model.model,
+    systemInstructions: assembled.systemInstructions,
+    messages: assembled.messages,
+    tools: session.wrapUpReason ? [] : assembled.tools,
+    toolChoice: session.wrapUpReason ? "none" : step.toolChoice,
+    ...(step.temperature !== undefined ? { temperature: step.temperature } : {}),
+    ...(step.maxOutputTokens !== undefined ? { maxOutputTokens: step.maxOutputTokens } : {}),
+    ...(agent.outputSchema && assembled.tools.length === 0
+      ? {
+          responseFormat: {
+            type: "json_schema" as const,
+            name: agent.id,
+            schema: agent.outputSchema,
+            strict: true,
+          },
+        }
+      : {}),
+    cache: true,
+    ...(agent.model.cachedContent !== undefined
+      ? { cachedContent: agent.model.cachedContent }
+      : {}),
+  };
+
+  let finalRequest = agent.hooks?.beforeModel
+    ? await agent.hooks.beforeModel(request, {
+        runId,
+        turn: state.turn,
+        identity,
+        state,
+      })
+    : request;
 
   let response: ModelResponse;
   try {
@@ -107,9 +628,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
       stepSignal.addEventListener(
         "abort",
         () => {
-          if (stepSignal.reason instanceof SteerInterruptSignal) {
-            reject(stepSignal.reason);
-          }
+          if (stepSignal.reason instanceof SteerInterruptSignal) reject(stepSignal.reason);
         },
         { once: true },
       );
@@ -125,27 +644,46 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
           stateSnapshot: structuredClone(state),
         },
         () =>
-          model.generate(
-            {
-              ...(agent.model.provider !== undefined ? { provider: agent.model.provider } : {}),
-              model: agent.model.model,
-              systemInstructions: assembled.systemInstructions,
-              messages: assembled.messages,
-              tools: assembled.tools,
-              temperature: agent.model.temperature,
-              maxOutputTokens: agent.model.maxOutputTokens,
+          generateWithRetry(session, finalRequest, {
+            signal: stepSignal,
+            onDelta: (delta) => {
+              scrubber.push(delta.delta);
             },
-            {
-              signal: stepSignal,
-              onDelta: (delta) => {
-                scrubber.push(delta.delta);
-              },
+            onToolCallDelta: (delta) => {
+              session.emit({
+                type: "tool_call.delta",
+                runId,
+                turn: state.turn,
+                index: delta.index,
+                ...(delta.callId !== undefined ? { callId: delta.callId } : {}),
+                ...(delta.name !== undefined ? { name: delta.name } : {}),
+                ...(delta.argumentsDelta !== undefined
+                  ? { argumentsDelta: delta.argumentsDelta }
+                  : {}),
+              });
             },
-          ),
+            onReasoningDelta: (delta) => {
+              session.emit({
+                type: "reasoning.delta",
+                runId,
+                turn: state.turn,
+                messageId: assistantMessageId,
+                delta: session.redactor.redactString(delta.delta),
+              });
+            },
+          }),
       ),
       steerRace,
     ]);
     scrubber.flush();
+    if (agent.hooks?.afterModel) {
+      response = await agent.hooks.afterModel(response, {
+        runId,
+        turn: state.turn,
+        identity,
+        state,
+      });
+    }
     modelSpan.end({ finishReason: response.finishReason, totalTokens: response.usage.totalTokens });
   } catch (err) {
     if (err instanceof SteerInterruptSignal || session.pendingSteers.length > 0) {
@@ -169,43 +707,158 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     usage: response.usage,
   });
 
-  checkAccumulatedBudgets(state.counters, agent.limits);
-
   const cleanContent = session.redactor.redactString(response.content);
-  const assistantMsg: Message = {
-    role: "assistant",
+  const assistantMsg = {
+    id: assistantMessageId,
+    role: "assistant" as const,
     content: cleanContent,
+    ...(response.reasoning ? { parts: [{ type: "reasoning" as const, text: response.reasoning }] } : {}),
     ...(response.toolCalls.length > 0
       ? { toolCalls: structuredClone([...response.toolCalls]) }
       : {}),
   };
   state.messages.push(assistantMsg);
+  session.emit({
+    type: "message.completed",
+    runId,
+    turn: state.turn,
+    messageId: assistantMessageId,
+    role: "assistant",
+    content: cleanContent,
+    toolCalls: structuredClone([...response.toolCalls]),
+  });
+  session.emit({ type: "step.completed", runId, turn: state.turn, step: "model" });
 
-  // Urgent steering takes precedence over finishing or executing queued tools
   if (session.pendingSteers.length > 0) {
     await flushPendingSteers(session, response.toolCalls);
     return undefined;
   }
 
+  const afterModelBudget = evaluateBudget({
+    counters: state.counters,
+    limits,
+    nextTurn: state.turn + 1,
+    elapsedMs: Date.now() - session.startedAtMs,
+    pricingKnown: session.pricingKnown,
+  });
+  if (
+    afterModelBudget.exhausted.length > 0 &&
+    session.wrapUpReason === undefined
+  ) {
+    session.wrapUpReason = afterModelBudget.exhausted[0]!;
+    session.emit({
+      type: "run.wrapup_started",
+      runId,
+      turn: state.turn,
+      reason: session.wrapUpReason,
+    });
+  }
+
   if (response.toolCalls.length === 0) {
+    if (agent.outputSchema) {
+      const issues = validateOutput(cleanContent, agent.outputSchema);
+      if (issues.length > 0) {
+        session.outputAttempts += 1;
+        session.emit({
+          type: "output.invalid",
+          runId,
+          turn: state.turn,
+          attempt: session.outputAttempts,
+          issues,
+        });
+        const maxAttempts = agent.outputRetries ?? 2;
+        if (session.outputAttempts <= maxAttempts) {
+          state.messages.push({
+            id: createMessageId("user"),
+            role: "user",
+            content: `Your previous response did not match the required output schema. Fix it and respond with valid JSON only.\n${JSON.stringify(issues)}`,
+          });
+          await setRunStatus(session, "BuildingContext");
+          return undefined;
+        }
+        return settleFailed(
+          session,
+          new OutputValidationError("Model output did not match outputSchema", issues),
+        );
+      }
+    }
+
+    if (agent.stopWhen?.({ runId, turn: state.turn, state, response })) {
+      return settleCompleted(session, cleanContent, "stop");
+    }
+
+    const output = agent.hooks?.onOutput
+      ? await agent.hooks.onOutput(cleanContent, { runId, turn: state.turn, identity, state })
+      : cleanContent;
+
     const nextFollowUp = session.pendingFollowUps.shift();
     if (nextFollowUp !== undefined) {
       state.messages.push({
+        id: createMessageId("user"),
         role: "user",
         content: session.redactor.redactString(nextFollowUp),
       });
       await setRunStatus(session, "BuildingContext");
       return undefined;
     }
-    return settleCompleted(session, cleanContent);
+    return settleCompleted(
+      session,
+      output,
+      session.wrapUpReason !== undefined ? "budget" : "stop",
+    );
+  }
+
+  if (session.wrapUpReason !== undefined) {
+    for (const tc of response.toolCalls) {
+      await recordSkippedToolCall(session, tc, "Budget wrap-up: tools are disabled");
+    }
+    return settleCompleted(
+      session,
+      cleanContent ||
+        "I reached the working limit for this task. Here is what I have so far; you can continue from here.",
+      "budget",
+    );
+  }
+
+  if (agent.stopWhen?.({ runId, turn: state.turn, state, response })) {
+    return settleCompleted(session, cleanContent, "stop");
   }
 
   await setRunStatus(session, "ExecutingActions");
+  session.emit({ type: "step.started", runId, turn: state.turn, step: "tools" });
   const suspended = await runActionBatch(session, response.toolCalls, 0, false);
-  if (suspended) {
-    return suspended;
-  }
+  session.emit({ type: "step.completed", runId, turn: state.turn, step: "tools" });
+  if (suspended) return suspended;
   return undefined;
+}
+
+async function recordSkippedToolCall(
+  session: RunSession,
+  call: ToolCallRequest,
+  reason: string,
+): Promise<void> {
+  session.state.messages.push({
+    id: createMessageId("tool"),
+    role: "tool",
+    callId: call.callId,
+    toolName: call.name,
+    content: { skipped: true, reason },
+    isError: true,
+  });
+}
+
+function validateOutput(
+  content: string,
+  schema: NonNullable<RunSession["agent"]["outputSchema"]>,
+): { path: string; message: string }[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return [{ path: "$", message: "Output is not valid JSON" }];
+  }
+  const result = validateJsonSchema(parsed, schema);
+  return result.valid ? [] : result.issues.map((issue) => ({ path: issue.path, message: issue.message }));
 }
 
 export class DefaultToolLoopStrategy implements ExecutionStrategy {

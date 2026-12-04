@@ -41,6 +41,20 @@ export class InMemoryMemoryAdapter implements MemoryPort {
       if (entry.principalId && entry.principalId !== query.identity.principalId) {
         return false;
       }
+      if (query.threadId !== undefined && entry.threadId !== undefined && entry.threadId !== query.threadId) {
+        return false;
+      }
+      if (query.scope === "run" && entry.runId !== undefined && entry.runId !== query.runId) {
+        return false;
+      }
+      if (query.scope === "thread" && query.threadId !== undefined && entry.threadId !== query.threadId) {
+        return false;
+      }
+      if (query.filter) {
+        for (const [key, value] of Object.entries(query.filter)) {
+          if (entry.metadata?.[key] !== value) return false;
+        }
+      }
       return true;
     });
 
@@ -56,6 +70,13 @@ export class InMemoryMemoryAdapter implements MemoryPort {
   }
 
   async write(entry: Omit<MemoryEntry, "id" | "createdAtMs">): Promise<MemoryEntry> {
+    const idempotencyKey = entry.metadata?.idempotencyKey;
+    if (typeof idempotencyKey === "string") {
+      const existing = this.entries.find(
+        (candidate) => candidate.metadata?.idempotencyKey === idempotencyKey,
+      );
+      if (existing) return structuredClone(existing);
+    }
     const created: MemoryEntry = {
       ...structuredClone(entry),
       id: crypto.randomUUID(),
@@ -79,6 +100,8 @@ export class InMemoryKnowledgeAdapter implements KnowledgePort {
       this.snippets.push({
         id: s.id ?? crypto.randomUUID(),
         source: s.source,
+        ...(s.title !== undefined ? { title: s.title } : {}),
+        ...(s.uri !== undefined ? { uri: s.uri } : {}),
         content: s.content,
         score: s.score,
         metadata: s.metadata ? structuredClone(s.metadata) : undefined,
@@ -90,6 +113,8 @@ export class InMemoryKnowledgeAdapter implements KnowledgePort {
     const stored: KnowledgeSnippet = {
       id: snippet.id ?? crypto.randomUUID(),
       source: snippet.source,
+      ...(snippet.title !== undefined ? { title: snippet.title } : {}),
+      ...(snippet.uri !== undefined ? { uri: snippet.uri } : {}),
       content: snippet.content,
       score: snippet.score,
       metadata: snippet.metadata ? structuredClone(snippet.metadata) : undefined,
@@ -101,6 +126,13 @@ export class InMemoryKnowledgeAdapter implements KnowledgePort {
   async retrieve(query: KnowledgeQuery): Promise<readonly KnowledgeSnippet[]> {
     const limit = query.limit ?? 5;
     return this.snippets
+      .filter((snippet) => {
+        if (!query.filter) return true;
+        for (const [key, value] of Object.entries(query.filter)) {
+          if (snippet.metadata?.[key] !== value) return false;
+        }
+        return true;
+      })
       .map((snippet) => ({
         snippet,
         relevance: scoreRelevance(`${snippet.source} ${snippet.content}`, query.queryText),
