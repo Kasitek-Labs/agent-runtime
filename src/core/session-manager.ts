@@ -377,7 +377,16 @@ class LocalAgentSession implements AgentSessionHandle {
         "progress",
         `turn ${event.turn} started`,
       );
-      if (parent) {
+      if (parent && this.port.policy.delivery === "interrupt") {
+        void parent.deliverUrgent(progress).catch((error: unknown) => {
+          this.port.emit({
+            type: "session.error",
+            runId: parent.descriptor.runId ?? parent.descriptor.sessionId,
+            sessionId: parent.descriptor.sessionId,
+            message: error instanceof Error ? error.message : "Session urgent delivery failed",
+          });
+        });
+      } else if (parent) {
         void parent.push(progress).catch((error: unknown) => {
           this.port.emit({
             type: "session.error",
@@ -468,6 +477,17 @@ class LocalAgentSession implements AgentSessionHandle {
     for (const completionWaiter of this.completionWaiters.splice(0)) {
       completionWaiter(outcome);
     }
+  }
+
+  async deliverUrgent(entry: AgentMessage): Promise<void> {
+    if (this.child && !this.isTerminal()) {
+      const result = await this.child.steer(entry.content);
+      if (result.accepted) {
+        await this.push(entry);
+        return;
+      }
+    }
+    await this.push(entry);
   }
 
   async send(entry: AgentMessage): Promise<void> {
@@ -800,14 +820,19 @@ export class LocalAgentSessionPort implements AgentSessionPort {
         );
       }
     }
-    const reservation = Math.min(
-      this.policy.reserveCapTokens,
-      Math.floor((this.opts.budget?.maxTotalTokens ?? Number.POSITIVE_INFINITY) * this.policy.reserveRatio),
-    );
-    if (
-      this.opts.budget?.maxTotalTokens !== undefined &&
-      this.reservedTokens + reservation > this.opts.budget.maxTotalTokens
-    ) {
+    const maxTotalTokens = this.opts.budget?.maxTotalTokens;
+    const remainingTokens =
+      maxTotalTokens === undefined
+        ? undefined
+        : Math.max(0, maxTotalTokens - this.reservedTokens);
+    const reservation =
+      remainingTokens === undefined
+        ? this.policy.reserveCapTokens
+        : Math.min(
+            this.policy.reserveCapTokens,
+            Math.max(1, Math.floor(remainingTokens * this.policy.reserveRatio)),
+          );
+    if (remainingTokens !== undefined && reservation > remainingTokens) {
       throw new SessionLimitError(
         `Session budget reservation ${reservation} exceeds remaining total token budget`,
       );
