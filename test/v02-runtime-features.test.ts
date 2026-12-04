@@ -4,6 +4,7 @@ import {
   TerminalRunError,
   createAgentRuntime,
   createAnthropicFetchAdapter,
+  createDelegationTool,
   createInMemoryMemoryAdapter,
   createOpenAICompatibleFetchAdapter,
   createScriptedModelAdapter,
@@ -189,6 +190,32 @@ describe("v0.2 runtime features", () => {
       scope: "thread",
     });
     expect(rows.map((row) => row.id)).toEqual(["t1-memory"]);
+  });
+
+  it("surfaces a Paused sub-agent result to the parent instead of misreporting Waiting", async () => {
+    const child = agent({
+      id: "paused-child",
+      budget: { maxTotalTokens: 0, onExhausted: "pause" },
+    });
+    const delegate = createDelegationTool({
+      name: "delegate_child",
+      description: "delegate",
+      targetAgent: child,
+    });
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "d1", name: "delegate_child", arguments: { prompt: "work" } }] },
+      { content: "child could not continue" },
+    ]);
+    const result = await createAgentRuntime({ model }).run(
+      agent({ tools: [delegate] }),
+      { prompt: "delegate" },
+    );
+    expect(result.status).toBe("Completed");
+    const toolMessage = model.calls[1]?.messages.find((message) => message.role === "tool");
+    expect(toolMessage?.role).toBe("tool");
+    if (toolMessage?.role === "tool") {
+      expect(toolMessage.content).toMatchObject({ status: "Paused" });
+    }
   });
 
   it("resumes a Paused run from resumable state", async () => {

@@ -125,6 +125,9 @@ function createParentDelegationPort(
             input: {
               ...request.input,
               runId: childRunId,
+              ...(request.input.threadId === undefined && session.state.threadId !== undefined
+                ? { threadId: session.state.threadId }
+                : {}),
             },
             identity: childIdentity,
             model: params.model,
