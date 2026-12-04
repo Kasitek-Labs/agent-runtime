@@ -42,6 +42,7 @@ export interface AgentSessionDescriptor {
   status: AgentSessionStatus;
   depth: number;
   runId?: string;
+  reservedTokens?: number;
   createdAtMs: number;
   updatedAtMs: number;
   labels?: JsonObject;

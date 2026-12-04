@@ -295,6 +295,18 @@ export type RunEvent =
       depth: number;
     }
   | {
+      type: "session.budget_reserved";
+      runId: string;
+      sessionId: string;
+      tokens: number;
+    }
+  | {
+      type: "session.budget_released";
+      runId: string;
+      sessionId: string;
+      tokens: number;
+    }
+  | {
       type: "session.status";
       runId: string;
       sessionId: string;

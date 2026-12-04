@@ -26,6 +26,7 @@ import {
   type SpawnRequest,
   type TelemetrySink,
   MailboxFullError,
+  SessionLimitError,
   type WaitOptions,
 } from "../contracts/index.js";
 import { startAgentRun } from "./coordinator.js";
@@ -142,6 +143,7 @@ export interface LocalAgentSessionPortOptions {
   store?: AgentSessionStore;
   onEvent?: (event: RunEvent) => void;
   deps?: unknown;
+  budget?: { maxTotalTokens?: number; maxCostUsd?: number };
 }
 
 class LocalAgentSession implements AgentSessionHandle {
@@ -487,6 +489,7 @@ export class LocalAgentSessionPort implements AgentSessionPort {
   private readonly opts: LocalAgentSessionPortOptions;
   private readonly sessions = new Map<string, LocalAgentSession>();
   private handoffCount = 0;
+  private reservedTokens = 0;
 
   constructor(options: LocalAgentSessionPortOptions) {
     this.opts = options;
@@ -524,10 +527,34 @@ export class LocalAgentSessionPort implements AgentSessionPort {
       throw new ValidationError(`Session depth ${depth} exceeds maxDepth ${this.policy.maxDepth}`);
     }
     if (this.sessions.size >= this.policy.maxConcurrentSessions) {
-      throw new ValidationError(
+      throw new SessionLimitError(
         `Concurrent session limit ${this.policy.maxConcurrentSessions} reached`,
       );
     }
+    if (request.parentSessionId) {
+      const siblings = await this.store.list({ parentSessionId: request.parentSessionId });
+      const active = siblings.filter(
+        (entry) => entry.status === "created" || entry.status === "running" || entry.status === "waiting" || entry.status === "paused",
+      );
+      if (active.length >= this.policy.maxFanOut) {
+        throw new SessionLimitError(
+          `Fan-out limit ${this.policy.maxFanOut} reached for parent ${request.parentSessionId}`,
+        );
+      }
+    }
+    const reservation = Math.min(
+      this.policy.reserveCapTokens,
+      Math.floor((this.opts.budget?.maxTotalTokens ?? Number.POSITIVE_INFINITY) * this.policy.reserveRatio),
+    );
+    if (
+      this.opts.budget?.maxTotalTokens !== undefined &&
+      this.reservedTokens + reservation > this.opts.budget.maxTotalTokens
+    ) {
+      throw new SessionLimitError(
+        `Session budget reservation ${reservation} exceeds remaining total token budget`,
+      );
+    }
+    this.reservedTokens += reservation;
     const sessionId = crypto.randomUUID();
     const now = Date.now();
     const descriptor: AgentSessionDescriptor = {
@@ -543,6 +570,7 @@ export class LocalAgentSessionPort implements AgentSessionPort {
       depth,
       createdAtMs: now,
       updatedAtMs: now,
+      reservedTokens: reservation,
       ...(request.metadata !== undefined ? { labels: request.metadata } : {}),
     };
     await this.store.create(descriptor);
@@ -565,6 +593,12 @@ export class LocalAgentSessionPort implements AgentSessionPort {
     } else {
       await this.store.appendMessage(sessionId, request.task);
     }
+    this.emit({
+      type: "session.budget_reserved",
+      runId: sessionId,
+      sessionId,
+      tokens: reservation,
+    });
     this.emit({
       type: "session.spawned",
       runId: session.descriptor.runId ?? sessionId,
@@ -641,8 +675,18 @@ export class LocalAgentSessionPort implements AgentSessionPort {
   }
 
   async close(sessionId: string): Promise<void> {
-    await this.sessions.get(sessionId)?.close();
+    const children = await this.store.list({ parentSessionId: sessionId });
+    for (const child of children) {
+      if (child.status !== "closed" && child.status !== "completed" && child.status !== "failed" && child.status !== "cancelled") {
+        await this.close(child.sessionId);
+      }
+    }
+    const session = this.sessions.get(sessionId);
+    const reserved = session?.descriptor.reservedTokens ?? 0;
+    await session?.close();
     await this.store.close(sessionId);
+    this.reservedTokens = Math.max(0, this.reservedTokens - reserved);
+    this.emit({ type: "session.budget_released", runId: sessionId, sessionId, tokens: reserved });
   }
 
   async task(
@@ -661,4 +705,15 @@ export function createLocalAgentSessionPort(
   options: LocalAgentSessionPortOptions,
 ): LocalAgentSessionPort {
   return new LocalAgentSessionPort(options);
+}
+
+export async function waitForSessions(
+  handles: readonly AgentSessionHandle[],
+  mode: "all" | "any",
+  options: WaitOptions = {},
+): Promise<Array<AgentMessage | RunOutcome>> {
+  if (mode === "any") {
+    return [await Promise.race(handles.map((handle) => handle.wait(options)))];
+  }
+  return await Promise.all(handles.map((handle) => handle.wait(options)));
 }

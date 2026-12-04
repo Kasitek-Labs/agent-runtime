@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createA2AAgentSessionPort,
   createAgentRuntime,
+  HandoffSignal,
   createLocalAgentSessionPort,
   createLocalExecutionAdapter,
   createScriptedModelAdapter,
@@ -10,6 +11,7 @@ import {
   type AgentDefinition,
   type AgentMessage,
   type A2ATransport,
+  type RunEvent,
 } from "../src/index.js";
 
 function taskMessage(sessionId: string, agentId: string, content: string): AgentMessage {
@@ -186,10 +188,12 @@ describe("v0.3 multi-agent sessions", () => {
       { toolCalls: [{ callId: "a1", name: "danger", arguments: {} }] },
       { content: "approved and done" },
     ]);
+    const events: RunEvent[] = [];
     const port = createLocalAgentSessionPort({
       model,
       executionAdapter: createLocalExecutionAdapter(),
       identity: { principalId: "u1", grants: [] },
+      onEvent: (event) => events.push(event),
     });
     const child = await port.spawn({
       agentId: "worker",
@@ -212,10 +216,106 @@ describe("v0.3 multi-agent sessions", () => {
     const waiting = await child.wait({ for: "completion", timeoutMs: 5000 });
     expect("status" in waiting && waiting.status).toBe("Waiting");
     expect(child.descriptor.status).toBe("waiting");
+    expect(events.some((event) => event.type === "session.approval_required")).toBe(true);
     await child.resume({ approved: true });
     const done = await child.wait({ for: "completion", timeoutMs: 5000 });
     expect("status" in done && done.status).toBe("Completed");
     await child.close();
+  });
+
+  it("rejects undeclared and self handoff targets", async () => {
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "h1", name: "bad_handoff", arguments: {} }] },
+    ]);
+    const parent: AgentDefinition = {
+      id: "triage",
+      instructions: "Route.",
+      model: { model: "scripted" },
+      handoffs: [{ agentId: "billing", description: "Billing" }],
+      tools: [
+        {
+          name: "bad_handoff",
+          description: "Bad target",
+          inputSchema: { type: "object", properties: {} },
+          execute: async () => {
+            throw new HandoffSignal({
+              fromSessionId: "run",
+              toAgentId: "other",
+              context: { mode: "all" },
+            });
+          },
+        },
+      ],
+    };
+    const result = await createAgentRuntime({ model }).run(parent, { prompt: "go" });
+    expect(result.status).toBe("Failed");
+    if (result.status === "Failed") expect(result.error.code).toBe("POLICY_VIOLATION");
+  });
+
+  it("marks handoff handback requests on the outcome", async () => {
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "h1", name: "transfer_to_billing", arguments: {} }] },
+    ]);
+    const parent: AgentDefinition = {
+      id: "triage",
+      instructions: "Route.",
+      model: { model: "scripted" },
+      handoffs: [
+        {
+          agentId: "billing",
+          description: "Billing",
+          context: { mode: "summary" },
+          returnToParent: true,
+        },
+      ],
+    };
+    const result = await createAgentRuntime({ model }).run(parent, { prompt: "go" });
+    expect(result.status).toBe("Handoff");
+    if (result.status === "Handoff") {
+      expect(result.returnToParent).toBe(true);
+      expect(result.context).toEqual({ mode: "summary" });
+    }
+  });
+
+  it("enforces fan-out and reserves session budget", async () => {
+    const model = createScriptedModelAdapter([{ content: "one" }, { content: "two" }]);
+    const events: RunEvent[] = [];
+    const port = createLocalAgentSessionPort({
+      model,
+      executionAdapter: createLocalExecutionAdapter(),
+      identity: { principalId: "u1", grants: [] },
+      policy: { maxFanOut: 1, maxConcurrentSessions: 4 },
+      budget: { maxTotalTokens: 200_000 },
+      onEvent: (event) => events.push(event),
+    });
+    const parent = await port.spawn({
+      agentId: "parent",
+      agent: worker({ id: "parent" }),
+      mode: "session",
+      task: taskMessage("root", "parent", "parent"),
+      context: { mode: "none" },
+    });
+    const child = await port.spawn({
+      agentId: "worker",
+      agent: worker(),
+      mode: "task",
+      task: taskMessage(parent.descriptor.sessionId, "worker", "one"),
+      context: { mode: "none" },
+      parentSessionId: parent.descriptor.sessionId,
+    });
+    await expect(
+      port.spawn({
+        agentId: "worker",
+        agent: worker(),
+        mode: "task",
+        task: taskMessage(parent.descriptor.sessionId, "worker", "two"),
+        context: { mode: "none" },
+        parentSessionId: parent.descriptor.sessionId,
+      }),
+    ).rejects.toThrow(/Fan-out limit/);
+    expect(events.some((event) => event.type === "session.budget_reserved")).toBe(true);
+    await child.close();
+    await parent.close();
   });
 
   it("enforces session target allowlists and grant attenuation", async () => {
