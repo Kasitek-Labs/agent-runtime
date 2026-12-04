@@ -1,6 +1,6 @@
 # Context and data flow
 
-> Status: v0.2. Validated against the runtime implementation.
+> Status: Phase 2 (unreleased). Validated against the runtime implementation.
 
 Context is assembled per model turn from instructions, conversation messages, authorized tool schemas, a per-input retrieval snapshot, and an optional persisted summary.
 
