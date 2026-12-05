@@ -283,6 +283,14 @@ export interface MemoryPort {
 export interface KnowledgePort {
   readonly id: string;
   retrieve(query: KnowledgeQuery): Promise<readonly KnowledgeSnippet[]>;
+  /**
+   * Optional multi-query retrieval. Implementations return one result array per
+   * query in input order. Cross-query fusion is intentionally not implied; a
+   * caller that needs dedupe or fusion applies it explicitly.
+   */
+  retrieveBatch?(
+    queries: readonly KnowledgeQuery[],
+  ): Promise<readonly (readonly KnowledgeSnippet[])[]>;
 }
 
 export interface TelemetrySpan {
