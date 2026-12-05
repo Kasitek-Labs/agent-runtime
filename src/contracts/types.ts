@@ -139,7 +139,7 @@ export interface RetrievalConfig {
     filter?: JsonObject;
     required?: boolean;
   };
-  /** Defaults to once-per-input. "tool" disables auto-retrieval; use the search tool. */
+  /** Defaults to tool when knowledge is attached; otherwise once-per-input. */
   mode?: "once-per-input" | "every-turn" | "tool";
   rewriteQuery?: (
     query: string,

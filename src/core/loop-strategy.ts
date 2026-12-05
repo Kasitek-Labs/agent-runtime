@@ -54,6 +54,12 @@ function hashString(input: string): string {
   return (hash >>> 0).toString(16);
 }
 
+function ensureFinalOutput(content: string): string {
+  return content.trim()
+    ? content
+    : "I couldn't produce a final answer from the available tool results. Please try again with a narrower request.";
+}
+
 function limitToPauseReason(reason: LimitReason): PauseReason {
   switch (reason) {
     case "turns":
@@ -391,7 +397,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     ? state.enrichments?.find((entry) => entry.forMessageId === latestUser.id)
     : undefined;
 
-  const retrievalMode = agent.retrieval?.mode ?? "once-per-input";
+  const retrievalMode = agent.retrieval?.mode ?? (session.knowledge ? "tool" : "once-per-input");
   if (
     latestUser &&
     (session.memory || session.knowledge) &&
@@ -795,7 +801,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     }
 
     if (agent.stopWhen?.({ runId, turn: state.turn, state, response })) {
-      return settleCompleted(session, cleanContent, "stop");
+      return settleCompleted(session, ensureFinalOutput(cleanContent), "stop");
     }
 
     const output = agent.hooks?.onOutput
@@ -814,7 +820,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     }
     return settleCompleted(
       session,
-      output,
+      ensureFinalOutput(output),
       session.wrapUpReason !== undefined ? "budget" : "stop",
     );
   }

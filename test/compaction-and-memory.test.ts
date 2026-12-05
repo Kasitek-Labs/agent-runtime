@@ -119,6 +119,7 @@ describe("Context compaction, MemoryPort, and KnowledgePort", () => {
         model: { model: "scripted" },
         tools: [lookupTool],
         limits: { contextMaxTokens: 180 },
+        retrieval: { mode: "once-per-input" },
         compaction: { enabled: true, keepRecentTurns: 1, toolOutputMaxTokens: 40 },
       },
       { prompt: "What menu platters are available?" },
