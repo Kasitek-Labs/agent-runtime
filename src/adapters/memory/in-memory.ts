@@ -123,6 +123,12 @@ export class InMemoryKnowledgeAdapter implements KnowledgePort {
     return stored;
   }
 
+  async retrieveBatch(
+    queries: readonly KnowledgeQuery[],
+  ): Promise<readonly (readonly KnowledgeSnippet[])[]> {
+    return Promise.all(queries.map((query) => this.retrieve(query)));
+  }
+
   async retrieve(query: KnowledgeQuery): Promise<readonly KnowledgeSnippet[]> {
     const limit = query.limit ?? 5;
     return this.snippets
