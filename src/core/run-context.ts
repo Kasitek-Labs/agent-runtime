@@ -70,6 +70,9 @@ export interface RunSession {
   pricingKnown: boolean;
   delegate?: DelegationPort;
   toolMap: ReadonlyMap<string, ToolDefinition>;
+  toolCallCache: Map<string, JsonValue>;
+  toolCallCounts: Map<string, number>;
+  repeatedToolCalls: number;
   readonly signal: AbortSignal;
   readonly runAbortController: AbortController;
   stepAbortController?: AbortController;
@@ -242,6 +245,9 @@ export function createRunSession(params: {
     source,
     pricingKnown: Boolean(params.agent.model.pricing ?? params.model.pricing),
     toolMap: params.toolMap ?? new Map(),
+    toolCallCache: new Map(),
+    toolCallCounts: new Map(),
+    repeatedToolCalls: 0,
     signal: runAbortController.signal,
     runAbortController,
     state,
@@ -380,6 +386,7 @@ export async function recordToolResult(
       preview,
       originalLength: raw.length,
       originalType: typeof scrubbed,
+      note: "The result was truncated. Use a smaller limit or request fewer fields to see the rest.",
       ...(artifactRef !== undefined ? { artifactRef } : {}),
     };
     truncated = true;
@@ -643,17 +650,17 @@ export async function settleCompleted(
 
 function collectCitations(session: RunSession): NonNullable<RunState["citations"]> {
   const byId = new Map<string, NonNullable<RunState["citations"]>[number]>();
-  for (const enrichment of session.state.enrichments ?? []) {
-    for (const snippet of enrichment.knowledge) {
-      if (byId.has(snippet.id)) continue;
-      byId.set(snippet.id, {
-        id: snippet.id,
-        source: snippet.source,
-        ...(snippet.title !== undefined ? { title: snippet.title } : {}),
-        ...(snippet.uri !== undefined ? { uri: snippet.uri } : {}),
-        ...(snippet.score !== undefined ? { score: snippet.score } : {}),
-      });
-    }
+  const enrichment = session.state.enrichments?.at(-1);
+  if (!enrichment) return [];
+  for (const snippet of enrichment.knowledge) {
+    if (byId.has(snippet.id)) continue;
+    byId.set(snippet.id, {
+      id: snippet.id,
+      source: snippet.source,
+      ...(snippet.title !== undefined ? { title: snippet.title } : {}),
+      ...(snippet.uri !== undefined ? { uri: snippet.uri } : {}),
+      ...(snippet.score !== undefined ? { score: snippet.score } : {}),
+    });
   }
   return [...byId.values()];
 }

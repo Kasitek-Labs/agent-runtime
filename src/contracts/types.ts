@@ -59,6 +59,8 @@ export interface ModelFallback {
 export interface RunLimits {
   maxTurns?: number;
   maxToolCalls?: number;
+  /** Maximum calls to any single tool in one run. Defaults to 3. */
+  maxCallsPerTool?: number;
   maxConcurrentTools?: number;
   maxDurationMs?: number;
   wrapUpAtRemainingTurns?: number;
@@ -137,8 +139,8 @@ export interface RetrievalConfig {
     filter?: JsonObject;
     required?: boolean;
   };
-  /** Defaults to once-per-input. */
-  mode?: "once-per-input" | "every-turn";
+  /** Defaults to once-per-input. "tool" disables auto-retrieval; use the search tool. */
+  mode?: "once-per-input" | "every-turn" | "tool";
   rewriteQuery?: (
     query: string,
     context: { runId: string; identity: RunIdentity },

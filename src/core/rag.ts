@@ -36,7 +36,7 @@ export function createKnowledgeSearchTool(
           type: "integer",
           description: "Maximum number of passages to return.",
           minimum: 1,
-          maximum: 20,
+          maximum: 8,
         },
         filter: {
           type: "object",
@@ -54,7 +54,7 @@ export function createKnowledgeSearchTool(
       if (!query.trim()) return { outcome: "no_evidence", snippets: [] };
       const limit =
         typeof args.limit === "number"
-          ? Math.max(1, Math.min(20, Math.floor(args.limit)))
+          ? Math.max(1, Math.min(8, Math.floor(args.limit)))
           : (options.limit ?? 5);
       const filter =
         typeof args.filter === "object" && args.filter !== null && !Array.isArray(args.filter)
@@ -75,9 +75,10 @@ export function createKnowledgeSearchTool(
           source: snippet.source,
           ...(snippet.title !== undefined ? { title: snippet.title } : {}),
           ...(snippet.uri !== undefined ? { uri: snippet.uri } : {}),
-          content: snippet.content,
-          ...(snippet.score !== undefined ? { score: snippet.score } : {}),
-          ...(snippet.metadata !== undefined ? { metadata: snippet.metadata } : {}),
+          content:
+            snippet.content.length <= 1_200
+              ? snippet.content
+              : `${snippet.content.slice(0, 1_197)}...`,
         })),
       };
     },

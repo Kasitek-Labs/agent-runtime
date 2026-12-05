@@ -218,12 +218,14 @@ export function computeChildLimits(
 
 export const DEFAULT_MAX_TURNS = 50;
 export const DEFAULT_MAX_TOOL_CALLS = 200;
+export const DEFAULT_MAX_CALLS_PER_TOOL = 3;
 export const DEFAULT_MAX_DURATION_MS = 30 * 60 * 1000;
 export const DEFAULT_WRAP_UP_AT_REMAINING_TURNS = 1;
 
 export interface ResolvedSafetyLimits {
   maxTurns: number;
   maxToolCalls: number;
+  maxCallsPerTool: number;
   maxConcurrentTools: number;
   maxDurationMs: number;
   wrapUpAtRemainingTurns: number;
@@ -245,6 +247,7 @@ export function resolveSafetyLimits(
   return {
     maxTurns: limits?.maxTurns ?? DEFAULT_MAX_TURNS,
     maxToolCalls: limits?.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS,
+    maxCallsPerTool: limits?.maxCallsPerTool ?? DEFAULT_MAX_CALLS_PER_TOOL,
     maxConcurrentTools: limits?.maxConcurrentTools ?? 1,
     maxDurationMs: limits?.maxDurationMs ?? DEFAULT_MAX_DURATION_MS,
     wrapUpAtRemainingTurns: limits?.wrapUpAtRemainingTurns ?? DEFAULT_WRAP_UP_AT_REMAINING_TURNS,

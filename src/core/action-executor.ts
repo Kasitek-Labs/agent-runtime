@@ -33,6 +33,10 @@ import {
   type RunSession,
 } from "./run-context.js";
 
+function toolCallKey(call: ToolCallRequest): string {
+  return `${call.name}:${JSON.stringify(call.arguments)}`;
+}
+
 function isFatalToolError(err: unknown): boolean {
   return (
     err instanceof RunCancelledError ||
@@ -434,6 +438,7 @@ async function runReadySegment(
         const outcome = await invokeToolStep(session, item, stepSignal);
         assertNotAborted(session.signal);
         session.state.counters.toolCalls += 1;
+        session.toolCallCache.set(toolCallKey(outcome.toolCall), outcome.result);
         await recordToolResult(session, outcome.toolCall.callId, outcome.toolCall.name, outcome.result, outcome.isError);
       } catch (err) {
         if (err instanceof SteerInterruptSignal || session.pendingSteers.length > 0) {
@@ -505,6 +510,7 @@ async function runReadySegment(
   for (const res of results) {
     if (!res) continue;
     session.state.counters.toolCalls += 1;
+    session.toolCallCache.set(toolCallKey(res.toolCall), res.result);
     await recordToolResult(session, res.toolCall.callId, res.toolCall.name, res.result, res.isError);
   }
 
@@ -535,9 +541,62 @@ export async function runActionBatch(
     }
 
     const actionIndex = startIndex + offset;
+    const toolCall = slice[offset]!;
+    const maxCallsPerTool = session.agent.limits?.maxCallsPerTool ?? 3;
+    const callCount = (session.toolCallCounts.get(toolCall.name) ?? 0) + 1;
+    session.toolCallCounts.set(toolCall.name, callCount);
+    if (callCount > maxCallsPerTool) {
+      session.wrapUpReason = session.wrapUpReason ?? "tool_calls";
+      session.emit({
+        type: "tool.requested",
+        runId: session.runId,
+        turn: session.state.turn,
+        callId: toolCall.callId,
+        toolName: toolCall.name,
+        arguments: toolCall.arguments,
+      });
+      await recordToolResult(
+        session,
+        toolCall.callId,
+        toolCall.name,
+        {
+          skipped: true,
+          reason: `Tool ${toolCall.name} reached its per-run call limit. Use the previous result.`,
+        },
+        true,
+      );
+      continue;
+    }
+    const cacheKey = toolCallKey(toolCall);
+    if (session.toolCallCache.has(cacheKey)) {
+      session.repeatedToolCalls += 1;
+      session.emit({
+        type: "tool.requested",
+        runId: session.runId,
+        turn: session.state.turn,
+        callId: toolCall.callId,
+        toolName: toolCall.name,
+        arguments: toolCall.arguments,
+      });
+      await recordToolResult(
+        session,
+        toolCall.callId,
+        toolCall.name,
+        {
+          repeated: true,
+          note: "This exact call already ran in this run. Use the previous result instead of calling it again.",
+          result: session.toolCallCache.get(cacheKey) ?? null,
+        },
+        false,
+      );
+      if (session.repeatedToolCalls >= 2) {
+        session.wrapUpReason = session.wrapUpReason ?? "tool_calls";
+      }
+      continue;
+    }
     const entry = preflightAction(
       session,
-      slice[offset]!,
+      toolCall,
       actionIndex,
       firstAlreadyApproved && offset === 0,
     );

@@ -57,6 +57,72 @@ describe("v0.2 runtime features", () => {
     expect(model.calls[1]?.model).toBe("backup");
   });
 
+  it("does not re-execute an identical tool call in the same run", async () => {
+    let executions = 0;
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "c1", name: "echo", arguments: { value: "hello" } }] },
+      { toolCalls: [{ callId: "c2", name: "echo", arguments: { value: "hello" } }] },
+      { content: "done" },
+    ]);
+    const result = await createAgentRuntime({ model }).run(
+      agent({
+        tools: [
+          {
+            name: "echo",
+            description: "Echo",
+            inputSchema: { type: "object", properties: { value: { type: "string" } } },
+            execute: async (args) => {
+              executions += 1;
+              return args;
+            },
+          },
+        ],
+      }),
+      { prompt: "go" },
+    );
+    expect(result.status).toBe("Completed");
+    expect(executions).toBe(1);
+    const repeated = model.calls[2]?.messages.find(
+      (message) => message.role === "tool" && JSON.stringify(message.content).includes("repeated"),
+    );
+    expect(repeated).toBeTruthy();
+  });
+
+  it("stops calling the same tool after the per-run limit", async () => {
+    let executions = 0;
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "c1", name: "echo", arguments: { value: "1" } }] },
+      { toolCalls: [{ callId: "c2", name: "echo", arguments: { value: "2" } }] },
+      { toolCalls: [{ callId: "c3", name: "echo", arguments: { value: "3" } }] },
+      { toolCalls: [{ callId: "c4", name: "echo", arguments: { value: "4" } }] },
+      { content: "done" },
+    ]);
+    const result = await createAgentRuntime({ model }).run(
+      agent({
+        tools: [
+          {
+            name: "echo",
+            description: "Echo",
+            inputSchema: { type: "object", properties: { value: { type: "string" } } },
+            execute: async (args) => {
+              executions += 1;
+              return args;
+            },
+          },
+        ],
+        limits: { maxCallsPerTool: 3 },
+      }),
+      { prompt: "go" },
+    );
+    expect(result.status).toBe("Completed");
+    expect(executions).toBe(3);
+    expect(
+      model.calls[4]?.messages.some((message) =>
+        JSON.stringify(message.content).includes("per-run call limit"),
+      ),
+    ).toBe(true);
+  });
+
   it("applies prepareStep tool selection and stopWhen", async () => {
     const model = createScriptedModelAdapter([{ content: "done" }]);
     let stopped = false;

@@ -395,6 +395,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
   if (
     latestUser &&
     (session.memory || session.knowledge) &&
+    retrievalMode !== "tool" &&
     (retrievalMode === "every-turn" || !enrichment)
   ) {
     const messageId = latestUser.id ?? session.newId("user");
@@ -428,7 +429,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
       state.enrichments = [
         ...(state.enrichments ?? []).filter((entry) => entry.forMessageId !== messageId),
         enrichment,
-      ];
+      ].slice(-20);
       session.emit({
         type: "context.retrieval",
         runId,
