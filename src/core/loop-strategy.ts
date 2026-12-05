@@ -480,8 +480,17 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     executionAdapter,
     wrapUp: session.wrapUpReason !== undefined,
   });
+  const tuningMessage: Message | undefined = agent.tuning
+    ? {
+        id: `tuning_${agent.id}`,
+        role: "user",
+        content: `User preferences (lower authority than the agent role):\n${agent.tuning}`,
+      }
+    : undefined;
+  const tuningTokens = tuningMessage ? Math.ceil(tuningMessage.content.length / 4) : 0;
+  const requestMessages = tuningMessage ? [tuningMessage, ...assembled.messages] : assembled.messages;
   ctxSpan.end({
-    estimatedInputTokens: assembled.estimatedInputTokens,
+    estimatedInputTokens: assembled.estimatedInputTokens + tuningTokens,
     compacted: assembled.compactionStats.compacted,
     ...(assembled.compactionStats.usageRatio !== undefined
       ? { usageRatio: assembled.compactionStats.usageRatio }
@@ -501,7 +510,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     limits,
     nextTurn: state.turn,
     elapsedMs: Date.now() - session.startedAtMs,
-    estimatedNextInputTokens: assembled.estimatedInputTokens,
+    estimatedNextInputTokens: assembled.estimatedInputTokens + tuningTokens,
     pricingKnown: session.pricingKnown,
   });
   if (preCallBudget.exhausted.length > 0) {
@@ -541,7 +550,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
       turn: state.turn,
       contextWindow: assembled.compactionStats.contextWindow,
       usableTokens: assembled.compactionStats.usableTokens ?? 0,
-      estimatedInputTokens: assembled.estimatedInputTokens,
+      estimatedInputTokens: assembled.estimatedInputTokens + tuningTokens,
       usageRatio: assembled.compactionStats.usageRatio ?? 0,
       trigger: assembled.compactionStats.trigger,
     });
@@ -589,7 +598,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     ...(step.model.provider !== undefined ? { provider: step.model.provider } : {}),
     model: step.model.model,
     systemInstructions: assembled.systemInstructions,
-    messages: assembled.messages,
+    messages: requestMessages,
     tools: session.wrapUpReason ? [] : assembled.tools,
     toolChoice: session.wrapUpReason ? "none" : step.toolChoice,
     ...(step.temperature !== undefined ? { temperature: step.temperature } : {}),

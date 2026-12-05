@@ -139,6 +139,8 @@ export interface AgentDefinition {
   version?: string;
   description?: string;
   instructions: string;
+  /** Default user tuning. Injected as a lower-authority user message. */
+  tuning?: string;
   model: ModelConfig;
   tools?: readonly ToolDefinition[];
   limits?: RunLimits;
