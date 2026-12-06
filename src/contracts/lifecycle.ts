@@ -108,6 +108,8 @@ export interface PendingApproval {
   scopes?: readonly import("./approvals.js").ApprovalScope[];
   createdAtMs?: number;
   expiresAtMs?: number;
+  approvalsRequired?: number;
+  escalation?: import("./approvals.js").ApprovalEscalation;
 }
 
 export interface RunStateErrorRecord {

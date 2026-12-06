@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   approvalFingerprint,
@@ -180,10 +181,39 @@ describe("approval policy", () => {
     expect(result.matchedRuleId).toBe("deny-linear-and-stash");
   });
 
+  it("evaluates every tool source through the same policy path", () => {
+    for (const source of ["mcp", "http", "builtin", "custom", "delegation", "handoff"] as const) {
+      const result = evaluate(tool({ name: "write_record", source, risk: "write" }), {
+        mode: "ask",
+      });
+      expect(result.action).toBe("ask");
+      expect(result.risk).toBe("write");
+    }
+  });
+
+  it("has no MCP-specific branch in the policy engine", () => {
+    const source = readFileSync(
+      new URL("../src/policy/approval-policy.ts", import.meta.url),
+      "utf8",
+    );
+    expect(source).not.toMatch(/McpToolAdapter|adapters\/tool\/mcp/);
+    expect(source).not.toMatch(/source\s*===\s*"mcp"/);
+  });
+
   it("keeps tool-level requiresApproval when no policy is configured", () => {
     expect(evaluate(tool({ requiresApproval: true }), undefined).action).toBe("ask");
     expect(evaluate(tool({ requiresApproval: false }), undefined).action).toBe("allow");
     expect(evaluate(tool({ requiresApproval: () => true }), undefined).action).toBe("ask");
     expect(evaluate(tool({ requiresApproval: () => false }), undefined).action).toBe("allow");
+    expect(
+      evaluate(
+        tool({
+          requiresApproval: () => {
+            throw new Error("cannot inspect args");
+          },
+        }),
+        undefined,
+      ).action,
+    ).toBe("ask");
   });
 });

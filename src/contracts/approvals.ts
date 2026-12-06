@@ -35,6 +35,12 @@ export interface ApprovalRule {
   reason?: string;
 }
 
+export interface ApprovalEscalation {
+  afterSeconds?: number;
+  role?: string;
+  requireSecondApprover?: boolean;
+}
+
 export interface ApprovalPolicy {
   mode: ApprovalMode;
   rules?: readonly ApprovalRule[];
@@ -42,6 +48,9 @@ export interface ApprovalPolicy {
     enabled: boolean;
     reviewer: "rules" | "classifier";
   };
+  /** Server-managed org policy. Narrower scopes cannot override it. */
+  locked?: boolean;
+  escalation?: ApprovalEscalation;
 }
 
 export interface ToolApprovalRequest {
@@ -66,6 +75,8 @@ export interface ToolApprovalRequest {
   actionIndex: number;
   createdAtMs: number;
   expiresAtMs?: number;
+  approvalsRequired?: number;
+  escalation?: ApprovalEscalation;
 }
 
 export interface ToolApprovalDecision {

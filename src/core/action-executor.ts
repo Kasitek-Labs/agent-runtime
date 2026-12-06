@@ -276,6 +276,10 @@ async function awaitToolApproval(
     actionIndex,
     createdAtMs,
     expiresAtMs,
+    approvalsRequired: session.agent.approvalPolicy?.escalation?.requireSecondApprover ? 2 : 1,
+    ...(session.agent.approvalPolicy?.escalation
+      ? { escalation: session.agent.approvalPolicy.escalation }
+      : {}),
   };
 
   const sticky = await findStickyDecision(session, request);
@@ -324,6 +328,8 @@ async function awaitToolApproval(
     scopes: request.scopes,
     createdAtMs: request.createdAtMs,
     expiresAtMs,
+    approvalsRequired: request.approvalsRequired,
+    ...(request.escalation ? { escalation: request.escalation } : {}),
   };
   state.pendingApprovals = [pending];
   session.emit({
@@ -915,6 +921,11 @@ export async function resumePendingApproval(
     turn: pending.turn,
     actionIndex: pending.actionIndex,
     createdAtMs: pending.createdAtMs ?? Date.now(),
+    ...(pending.expiresAtMs ? { expiresAtMs: pending.expiresAtMs } : {}),
+    ...(pending.approvalsRequired !== undefined
+      ? { approvalsRequired: pending.approvalsRequired }
+      : {}),
+    ...(pending.escalation ? { escalation: pending.escalation } : {}),
   };
   await rememberDecision(session, request, decision);
 
