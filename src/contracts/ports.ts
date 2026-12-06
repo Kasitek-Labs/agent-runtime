@@ -27,6 +27,7 @@ import type {
   UsageMetrics,
 } from "./types.js";
 import type { AgentSessionPolicy, HandoffRequest, HandoffTarget } from "./orchestration.js";
+import type { ApprovalPolicy, ApprovalScope, ToolApprovalMetadata } from "./approvals.js";
 
 
 export interface ToolExecutionContext {
@@ -55,6 +56,14 @@ export interface ToolDefinition {
   description: string;
   inputSchema: JsonSchema;
   outputSchema?: JsonSchema;
+  /** Where this tool came from. Used for policy matching and approval display. */
+  source?: ToolApprovalMetadata["source"];
+  /** Risk class used by the approval policy engine. */
+  risk?: ToolApprovalMetadata["risk"];
+  connectionId?: string;
+  target?: string;
+  displayName?: string;
+  annotations?: ToolApprovalMetadata["annotations"];
   requiredGrants?: readonly string[];
   requiresApproval?: boolean | ((args: JsonObject, identity: RunIdentity) => boolean);
   timeoutMs?: number;
@@ -150,6 +159,8 @@ export interface AgentDefinition {
   tools?: readonly ToolDefinition[];
   /** Tools that can be discovered and loaded on demand by the runtime. */
   toolCatalog?: readonly ToolDefinition[];
+  /** Approval policy for every tool call. When absent, tool-level requiresApproval is used. */
+  approvalPolicy?: ApprovalPolicy;
   limits?: RunLimits;
   budget?: CommercialBudget;
   context?: ContextPolicy;
@@ -253,6 +264,12 @@ export interface ApprovalDecision {
   approved: boolean;
   reason?: string;
   decidedBy?: string;
+  requestId?: string;
+  scope?: ApprovalScope;
+  editedArguments?: JsonObject;
+  autoReviewed?: boolean;
+  decidedAtMs?: number;
+  matchedRuleId?: string;
 }
 
 export type ExecutionStepKind =

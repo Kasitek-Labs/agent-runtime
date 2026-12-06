@@ -13,6 +13,7 @@ export interface McpToolDescriptor {
   name: string;
   description?: string;
   inputSchema?: JsonSchema;
+  annotations?: JsonObject;
 }
 
 export interface McpCallToolResult {
@@ -49,6 +50,7 @@ export interface McpClientTransport {
     name: string,
     args: JsonObject,
     signal?: AbortSignal,
+    meta?: JsonObject,
   ): Promise<McpCallToolResult>;
 }
 
@@ -139,8 +141,13 @@ class HttpMcpTransport implements McpClientTransport {
     name: string,
     args: JsonObject,
     signal?: AbortSignal,
+    meta?: JsonObject,
   ): Promise<McpCallToolResult> {
-    const result = (await this.rpc("tools/call", { name, arguments: args }, signal)) as {
+    const result = (await this.rpc(
+      "tools/call",
+      { name, arguments: args, ...(meta ? { _meta: meta } : {}) },
+      signal,
+    )) as {
       content?: JsonValue;
       isError?: boolean;
       structuredContent?: JsonValue;
@@ -153,6 +160,15 @@ class HttpMcpTransport implements McpClientTransport {
         : {}),
     };
   }
+}
+
+function normalizeAnnotations(value: JsonObject): import("../../contracts/index.js").ToolAnnotations {
+  const out: import("../../contracts/index.js").ToolAnnotations = {};
+  if (typeof value.readOnlyHint === "boolean") out.readOnlyHint = value.readOnlyHint;
+  if (typeof value.destructiveHint === "boolean") out.destructiveHint = value.destructiveHint;
+  if (typeof value.idempotentHint === "boolean") out.idempotentHint = value.idempotentHint;
+  if (typeof value.openWorldHint === "boolean") out.openWorldHint = value.openWorldHint;
+  return out;
 }
 
 export class McpToolAdapter {
@@ -194,13 +210,17 @@ export class McpToolAdapter {
           name: exposedName,
           description: desc.description ?? `MCP tool ${desc.name}`,
           inputSchema: desc.inputSchema ?? { type: "object", properties: {} },
+          ...(desc.annotations ? { annotations: normalizeAnnotations(desc.annotations) } : {}),
           requiredGrants,
           requiresApproval:
             typeof approvalOption === "function"
               ? (args, identity) => approvalOption(desc.name, args, identity)
               : approvalOption,
           execute: async (args, ctx) => {
-            const res = await this.transport.callTool(desc.name, args, ctx.signal);
+            const meta = ctx.idempotencyKey
+              ? { "kasitek/idempotencyKey": ctx.idempotencyKey }
+              : undefined;
+            const res = await this.transport.callTool(desc.name, args, ctx.signal, meta);
             if (res.isError) {
               throw new ToolExecutionError(
                 `MCP tool "${desc.name}" failed: ${mcpErrorText(res.content)}`,

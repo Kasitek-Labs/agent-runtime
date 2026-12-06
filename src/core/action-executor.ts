@@ -9,16 +9,23 @@ import {
   ToolExecutionError,
   ValidationError,
   type ApprovalDecision,
+  type ApprovalEvaluation,
   type JsonValue,
   type PendingApproval,
   type RunOutcome,
   type ToolCallRequest,
   type ToolDefinition,
+  type ToolApprovalDecision,
+  type ToolApprovalRequest,
 } from "../contracts/index.js";
 import {
+  approvalFingerprint,
+  approvalIdempotencyKey,
+  approvalScopeKey,
+  approvalScopesFor,
   assertNotAborted,
   authorizeTool,
-  shouldRequireApproval,
+  evaluateApproval,
   validateJsonSchema,
 } from "../policy/index.js";
 import { buildApprovalOpId, buildToolOpId } from "./op-id.js";
@@ -57,6 +64,7 @@ type PreflightEntry =
       actionIndex: number;
       tool: ToolDefinition;
       requiresApproval: boolean;
+      evaluation: ApprovalEvaluation;
     };
 
 function preflightAction(
@@ -137,31 +145,199 @@ function preflightAction(
     };
   }
 
+  const evaluation = evaluateApproval({
+    tool,
+    args: toolCall.arguments,
+    identity,
+    ...(agent.approvalPolicy ? { policy: agent.approvalPolicy } : {}),
+  });
+  if (evaluation.action === "deny") {
+    session.emit({
+      type: "tool.denied",
+      runId,
+      turn: state.turn,
+      callId: toolCall.callId,
+      toolName: toolCall.name,
+      reason: evaluation.reason,
+    });
+    return {
+      kind: "immediate_error",
+      toolCall,
+      actionIndex,
+      content: {
+        error: "Tool denied by approval policy",
+        reason: evaluation.reason,
+        risk: evaluation.risk,
+        ...(evaluation.matchedRuleId ? { matchedRuleId: evaluation.matchedRuleId } : {}),
+      },
+    };
+  }
+
   return {
     kind: "ready",
     toolCall,
     actionIndex,
     tool,
-    requiresApproval: !alreadyApproved && shouldRequireApproval(tool, toolCall.arguments, identity),
+    requiresApproval: !alreadyApproved && evaluation.action === "ask",
+    evaluation,
+  };
+}
+
+async function findStickyDecision(
+  session: RunSession,
+  request: ToolApprovalRequest,
+): Promise<ToolApprovalDecision | undefined> {
+  for (const scope of request.scopes) {
+    const cached = session.approvalDecisions.get(approvalScopeKey(request, scope));
+    if (cached) return cached;
+  }
+  return session.approvalStore?.findStickyDecision(request);
+}
+
+async function rememberDecision(
+  session: RunSession,
+  request: ToolApprovalRequest,
+  decision: ApprovalDecision,
+): Promise<ToolApprovalDecision> {
+  const scope = decision.scope ?? "once";
+  const record: ToolApprovalDecision = {
+    requestId: request.id,
+    approved: decision.approved,
+    scope,
+    decidedAtMs: decision.decidedAtMs ?? Date.now(),
+    ...(decision.reason ? { reason: decision.reason } : {}),
+    ...(decision.decidedBy ? { decidedBy: decision.decidedBy } : {}),
+    ...(decision.editedArguments ? { editedArguments: decision.editedArguments } : {}),
+    ...(decision.autoReviewed ? { autoReviewed: true } : {}),
+    ...(request.matchedRuleId ? { matchedRuleId: request.matchedRuleId } : {}),
+  };
+  session.approvalDecisions.set(approvalScopeKey(request, scope), record);
+  session.state.approvalDecisions = Object.fromEntries(session.approvalDecisions);
+  session.emit({
+    type: "approval.decided",
+    runId: request.runId,
+    turn: request.turn,
+    requestId: request.id,
+    approved: record.approved,
+    ...(record.scope ? { scope: record.scope } : {}),
+    ...(record.reason ? { reason: record.reason } : {}),
+    ...(record.autoReviewed ? { autoReviewed: true } : {}),
+    ...(record.decidedBy ? { decidedBy: record.decidedBy } : {}),
+  });
+  if (session.approvalStore) {
+    await session.approvalStore.recordDecision(request, record);
+  }
+  return record;
+}
+
+function adapterDecision(record: ToolApprovalDecision): ApprovalDecision {
+  return {
+    approved: record.approved,
+    ...(record.reason ? { reason: record.reason } : {}),
+    ...(record.decidedBy ? { decidedBy: record.decidedBy } : {}),
+    requestId: record.requestId,
+    ...(record.scope ? { scope: record.scope } : {}),
+    ...(record.editedArguments ? { editedArguments: record.editedArguments } : {}),
+    ...(record.autoReviewed ? { autoReviewed: true } : {}),
+    ...(record.matchedRuleId ? { matchedRuleId: record.matchedRuleId } : {}),
+    ...(record.decidedAtMs !== undefined ? { decidedAtMs: record.decidedAtMs } : {}),
   };
 }
 
 async function awaitToolApproval(
   session: RunSession,
-  toolCall: ToolCallRequest,
-  actionIndex: number,
+  entry: Extract<PreflightEntry, { kind: "ready" }>,
 ): Promise<{ decision?: ApprovalDecision; suspended?: RunOutcome; steered?: boolean }> {
+  const { toolCall, tool, actionIndex, evaluation } = entry;
   const { runId, state, identity, executionAdapter } = session;
   const approvalOpId = buildApprovalOpId(runId, state.turn, actionIndex, toolCall.callId);
-  const pending: PendingApproval = {
-    opId: approvalOpId,
+  const fingerprint = await approvalFingerprint(tool, toolCall.arguments);
+  const createdAtMs = Date.now();
+  const expiresAtMs = createdAtMs + 24 * 60 * 60 * 1000;
+  const request: ToolApprovalRequest = {
+    id: approvalOpId,
+    runId,
+    agentId: session.agent.id,
+    ...(state.threadId ? { conversationId: state.threadId } : {}),
     callId: toolCall.callId,
     toolName: toolCall.name,
+    ...(tool.displayName ? { displayName: tool.displayName } : {}),
+    source: tool.source ?? "custom",
+    ...(tool.connectionId ? { connectionId: tool.connectionId } : {}),
+    ...(tool.target ? { target: tool.target } : {}),
+    risk: evaluation.risk,
     arguments: structuredClone(toolCall.arguments),
+    fingerprint,
+    reason: evaluation.reason,
+    ...(evaluation.matchedRuleId ? { matchedRuleId: evaluation.matchedRuleId } : {}),
+    policyMode: session.agent.approvalPolicy?.mode ?? "custom",
+    scopes: approvalScopesFor(tool),
+    turn: state.turn,
+    actionIndex,
+    createdAtMs,
+    expiresAtMs,
+    approvalsRequired: session.agent.approvalPolicy?.escalation?.requireSecondApprover ? 2 : 1,
+    ...(session.agent.approvalPolicy?.escalation
+      ? { escalation: session.agent.approvalPolicy.escalation }
+      : {}),
+  };
+
+  const sticky = await findStickyDecision(session, request);
+  if (sticky) {
+    return { decision: adapterDecision(sticky) };
+  }
+
+  if (evaluation.autoReview && session.approvalReviewer) {
+    try {
+      const review = await session.approvalReviewer.review(request);
+      if (review.action === "allow") {
+        const decision: ApprovalDecision = {
+          approved: true,
+          reason: review.reason,
+          autoReviewed: true,
+          requestId: request.id,
+          decidedAtMs: Date.now(),
+        };
+        await rememberDecision(session, request, decision);
+        return { decision };
+      }
+    } catch {
+      // Auto-review failure falls back to asking the user.
+    }
+  }
+
+  const pending: PendingApproval = {
+    opId: approvalOpId,
+    requestId: request.id,
+    agentId: request.agentId,
+    conversationId: request.conversationId,
+    callId: request.callId,
+    toolName: request.toolName,
+    displayName: request.displayName,
+    source: request.source,
+    connectionId: request.connectionId,
+    target: request.target,
+    risk: request.risk,
+    arguments: structuredClone(request.arguments),
     actionIndex,
     turn: state.turn,
+    reason: request.reason,
+    fingerprint: request.fingerprint,
+    policyMode: request.policyMode,
+    matchedRuleId: request.matchedRuleId,
+    scopes: request.scopes,
+    createdAtMs: request.createdAtMs,
+    expiresAtMs,
+    approvalsRequired: request.approvalsRequired,
+    ...(request.escalation ? { escalation: request.escalation } : {}),
   };
-  state.pendingApproval = pending;
+  state.pendingApprovals = [pending];
+  session.emit({
+    type: "approval.requested",
+    runId,
+    turn: state.turn,
+    request: structuredClone(pending),
+  });
   await setRunStatus(session, "Waiting");
 
   const { signal: stepSignal, cleanup } = createStepSignal(session);
@@ -197,26 +373,28 @@ async function awaitToolApproval(
           toolName: toolCall.name,
           arguments: structuredClone(toolCall.arguments),
           identity,
+          reason: request.reason,
         },
       ),
       steerRace,
     ]);
 
     assertNotAborted(session.signal);
-    state.pendingApproval = undefined;
+    state.pendingApprovals = undefined;
+    await rememberDecision(session, request, decision);
     return { decision };
   } catch (err) {
     if (err instanceof SteerInterruptSignal || session.pendingSteers.length > 0) {
-      state.pendingApproval = undefined;
+      state.pendingApprovals = undefined;
       return { steered: true };
     }
     if (err instanceof ApprovalSuspensionSignal) {
-      session.emit({ type: "run.waiting", runId, pendingApproval: structuredClone(pending) });
+      session.emit({ type: "run.waiting", runId, pendingApprovals: structuredClone([pending]) });
       return {
         suspended: {
           status: "Waiting",
           runId,
-          pendingApproval: structuredClone(pending),
+          pendingApprovals: structuredClone([pending]),
           counters: structuredClone(state.counters),
           state: structuredClone(state),
         },
@@ -277,6 +455,14 @@ async function invokeToolStep(
     const maxDelay = Math.max(baseDelay, retry?.maxDelayMs ?? 4_000);
 
     const runTool = async (): Promise<JsonValue> => {
+      const deterministicKey =
+        entry.tool.idempotencyKey ??
+        (await approvalIdempotencyKey({
+          runId,
+          callId: entry.toolCall.callId,
+          tool: entry.tool,
+          args: entry.toolCall.arguments,
+        }));
       let lastError: unknown;
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         try {
@@ -287,9 +473,7 @@ async function invokeToolStep(
             callId: entry.toolCall.callId,
             identity,
             signal: toolSignal,
-            ...(entry.tool.idempotencyKey !== undefined
-              ? { idempotencyKey: entry.tool.idempotencyKey }
-              : {}),
+            idempotencyKey: deterministicKey,
             delegate: session.delegate,
             ...(session.deps !== undefined ? { deps: session.deps } : {}),
             ...(session.agent.metadata !== undefined ? { metadata: session.agent.metadata } : {}),
@@ -622,7 +806,7 @@ export async function runActionBatch(
         );
         continue;
       }
-      const approval = await awaitToolApproval(session, entry.toolCall, entry.actionIndex);
+      const approval = await awaitToolApproval(session, entry);
       if (approval.steered) {
         await flushPendingSteers(session, toolCalls);
         return undefined;
@@ -637,7 +821,9 @@ export async function runActionBatch(
         await setRunStatus(session, "BuildingContext");
         return undefined;
       }
-      await setRunStatus(session, "ExecutingActions");
+      if (session.state.status !== "ExecutingActions") {
+        await setRunStatus(session, "ExecutingActions");
+      }
       const singleRes = await runReadySegment(session, [entry], toolCalls);
       if (singleRes.interruptedBySteer) return undefined;
       continue;
@@ -660,13 +846,13 @@ export async function resumePendingApproval(
   approvalDecision?: ApprovalDecision,
 ): Promise<RunOutcome | undefined> {
   const { runId, state, identity, executionAdapter } = session;
-  if (state.status !== "Waiting" || !state.pendingApproval) {
+  if (state.status !== "Waiting" || !state.pendingApprovals?.length) {
     throw new ValidationError(
-      `Cannot resume run "${runId}" from status "${state.status}" without pendingApproval`,
+      `Cannot resume run "${runId}" from status "${state.status}" without pendingApprovals`,
     );
   }
 
-  const pending = state.pendingApproval;
+  const pending = state.pendingApprovals[0]!;
   const decision: ApprovalDecision =
     approvalDecision ??
     (await executionAdapter.awaitApproval(
@@ -689,7 +875,59 @@ export async function resumePendingApproval(
     ));
 
   assertNotAborted(session.signal);
-  state.pendingApproval = undefined;
+  state.pendingApprovals = undefined;
+
+  const edited = decision.editedArguments;
+  let effectiveArguments = pending.arguments;
+  let fingerprint = pending.fingerprint ?? "";
+  if (edited && decision.approved) {
+    const pendingTool = session.toolMap.get(pending.toolName);
+    if (!pendingTool) {
+      recordApprovalDenial(session, pending.callId, pending.toolName, "Approved tool is no longer loaded");
+      await setRunStatus(session, "BuildingContext");
+      return undefined;
+    }
+    const validation = validateJsonSchema(edited, pendingTool.inputSchema);
+    if (!validation.valid) {
+      const reason =
+        "Edited arguments failed schema validation: " +
+        validation.issues.map((issue) => `${issue.path} ${issue.message}`).join("; ");
+      recordApprovalDenial(session, pending.callId, pending.toolName, reason);
+      await setRunStatus(session, "BuildingContext");
+      return undefined;
+    }
+    effectiveArguments = structuredClone(edited);
+    fingerprint = await approvalFingerprint(pendingTool, effectiveArguments);
+  }
+
+  const request: ToolApprovalRequest = {
+    id: pending.requestId ?? pending.opId,
+    runId,
+    ...(pending.agentId ? { agentId: pending.agentId } : {}),
+    ...(pending.conversationId ? { conversationId: pending.conversationId } : {}),
+    callId: pending.callId,
+    toolName: pending.toolName,
+    ...(pending.displayName ? { displayName: pending.displayName } : {}),
+    source: pending.source ?? "custom",
+    ...(pending.connectionId ? { connectionId: pending.connectionId } : {}),
+    ...(pending.target ? { target: pending.target } : {}),
+    risk: pending.risk ?? "write",
+    arguments: structuredClone(effectiveArguments),
+    fingerprint,
+    reason: pending.reason ?? "Tool requires approval.",
+    ...(pending.matchedRuleId ? { matchedRuleId: pending.matchedRuleId } : {}),
+    policyMode: pending.policyMode ?? "custom",
+    scopes: pending.scopes ?? ["once"],
+    turn: pending.turn,
+    actionIndex: pending.actionIndex,
+    createdAtMs: pending.createdAtMs ?? Date.now(),
+    ...(pending.expiresAtMs ? { expiresAtMs: pending.expiresAtMs } : {}),
+    ...(pending.approvalsRequired !== undefined
+      ? { approvalsRequired: pending.approvalsRequired }
+      : {}),
+    ...(pending.escalation ? { escalation: pending.escalation } : {}),
+  };
+  await rememberDecision(session, request, decision);
 
   if (!decision.approved) {
     const reason = decision.reason ?? "Tool execution denied by reviewer";
@@ -702,10 +940,17 @@ export async function resumePendingApproval(
   const lastAssistant = [...state.messages]
     .reverse()
     .find((m) => m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0);
-  const batch: readonly ToolCallRequest[] =
+  const sourceCalls: readonly ToolCallRequest[] =
     lastAssistant?.role === "assistant" && lastAssistant.toolCalls
       ? lastAssistant.toolCalls
       : [{ callId: pending.callId, name: pending.toolName, arguments: pending.arguments }];
+  const batch = edited
+    ? sourceCalls.map((call) =>
+        call.callId === pending.callId
+          ? { ...call, arguments: structuredClone(edited) }
+          : call,
+      )
+    : sourceCalls;
 
   return runActionBatch(session, batch, pending.actionIndex, true);
 }

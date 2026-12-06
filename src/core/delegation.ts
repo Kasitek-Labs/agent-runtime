@@ -21,6 +21,9 @@ export interface DelegationToolOptions {
 export function createDelegationTool(options: DelegationToolOptions): ToolDefinition {
   return {
     name: options.name,
+    source: "delegation",
+    risk: "write",
+    displayName: options.name,
     description: options.description,
     requiredGrants: options.requiredGrants,
     inputSchema: {
@@ -132,7 +135,7 @@ export function createDelegationTool(options: DelegationToolOptions): ToolDefini
       return {
         status: "Waiting",
         childRunId: outcome.runId,
-        pendingApproval: outcome.pendingApproval as unknown as JsonObject,
+        pendingApprovals: outcome.pendingApprovals as unknown as JsonObject,
       };
     },
   };

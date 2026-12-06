@@ -405,7 +405,7 @@ class LocalAgentSession implements AgentSessionHandle {
         type: "session.approval_required",
         runId: this.descriptor.runId ?? this.descriptor.sessionId,
         sessionId: this.descriptor.sessionId,
-        pendingApproval: event.pendingApproval,
+        pendingApprovals: event.pendingApprovals,
       });
     }
     if (event.type === "run.paused") void this.setStatus("paused");

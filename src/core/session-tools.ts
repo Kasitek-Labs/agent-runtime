@@ -46,6 +46,9 @@ export interface SessionTaskToolOptions {
 export function createSessionTaskTool(options: SessionTaskToolOptions): ToolDefinition {
   return {
     name: options.name ?? "delegate_task",
+    source: "delegation",
+    risk: "write",
+    displayName: options.name ?? "delegate_task",
     description:
       options.description ??
       `Delegate a bounded task to ${options.agentId}. Returns the completed result.`,

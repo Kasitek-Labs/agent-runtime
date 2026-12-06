@@ -32,6 +32,9 @@ import {
   type TelemetrySpan,
   type ToolCallRequest,
   type ToolDefinition,
+  type ToolApprovalDecision,
+  type ApprovalStore,
+  type ApprovalReviewer,
   type UsageMetrics,
   systemRunSource,
 } from "../contracts/index.js";
@@ -67,12 +70,15 @@ export interface RunSession {
   readonly contextPolicy: ResolvedContextPolicy;
   readonly deps?: unknown;
   readonly askParent?: (question: string) => Promise<string>;
+  readonly approvalStore?: ApprovalStore;
+  readonly approvalReviewer?: ApprovalReviewer;
   readonly startedAtMs: number;
   readonly source: RunSource;
   pricingKnown: boolean;
   delegate?: DelegationPort;
   toolMap: Map<string, ToolDefinition>;
   dynamicTools: Set<string>;
+  approvalDecisions: Map<string, ToolApprovalDecision>;
   toolCallCache: Map<string, JsonValue>;
   repeatedToolCalls: number;
   readonly signal: AbortSignal;
@@ -216,6 +222,8 @@ export function createRunSession(params: {
   knowledge?: KnowledgePort;
   telemetry?: TelemetrySink;
   toolMap?: ReadonlyMap<string, ToolDefinition>;
+  approvalStore?: ApprovalStore;
+  approvalReviewer?: ApprovalReviewer;
   signal?: AbortSignal;
   onEvent?: (event: RunEvent) => void;
   resumeFromState?: RunState;
@@ -257,11 +265,14 @@ export function createRunSession(params: {
     contextPolicy,
     ...(params.deps !== undefined ? { deps: params.deps } : {}),
     ...(params.askParent ? { askParent: params.askParent } : {}),
+    ...(params.approvalStore ? { approvalStore: params.approvalStore } : {}),
+    ...(params.approvalReviewer ? { approvalReviewer: params.approvalReviewer } : {}),
     startedAtMs: source.now(),
     source,
     pricingKnown: Boolean(params.agent.model.pricing ?? params.model.pricing),
     toolMap: new Map(params.toolMap ?? []),
     dynamicTools: new Set(),
+    approvalDecisions: new Map(Object.entries(state.approvalDecisions ?? {})),
     toolCallCache: new Map(),
     repeatedToolCalls: 0,
     signal: runAbortController.signal,
@@ -519,7 +530,7 @@ export async function flushPendingSteers(
   if (session.pendingSteers.length === 0) {
     return false;
   }
-  session.state.pendingApproval = undefined;
+  session.state.pendingApprovals = undefined;
 
   const existingToolCallIds = new Set<string>();
   const lastAssistantIdx = [...session.state.messages]
@@ -622,7 +633,7 @@ export async function settleCancelled(session: RunSession, reason: string): Prom
   session.settlingTerminal = true;
   const cleanReason = session.redactor.redactString(reason);
   if (!isTerminalStatus(session.state.status)) {
-    session.state.pendingApproval = undefined;
+    session.state.pendingApprovals = undefined;
     await setRunStatus(session, "Cancelled");
     session.emit({
       type: "run.cancelled",
@@ -647,7 +658,7 @@ export async function settleFailed(session: RunSession, err: unknown): Promise<R
   const retryable = err instanceof RuntimeError ? err.retryable : false;
 
   if (!isTerminalStatus(session.state.status)) {
-    session.state.pendingApproval = undefined;
+    session.state.pendingApprovals = undefined;
     session.state.error = { code, message };
     await setRunStatus(session, "Failed");
     session.emit({
