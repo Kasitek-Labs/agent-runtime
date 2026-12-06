@@ -12,6 +12,7 @@ export interface LocalExecutionAdapterOptions {
 
 export class LocalExecutionAdapter implements ExecutionAdapter {
   readonly id = "local";
+  readonly supportsBatchApprovals = true;
   private readonly onApproval?: (
     request: ApprovalRequest,
   ) => Promise<ApprovalDecision> | ApprovalDecision;
