@@ -133,6 +133,12 @@ export type RunEvent =
       artifactRef?: string;
     }
   | {
+      type: "tool.catalog.loaded";
+      runId: string;
+      turn: number;
+      tools: readonly string[];
+    }
+  | {
       type: "tool.search";
       runId: string;
       turn: number;

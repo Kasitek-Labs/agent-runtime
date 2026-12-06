@@ -369,9 +369,17 @@ export function createRunSession(params: {
     },
   };
 
-  if (params.agent.toolCatalog?.length && !session.toolMap.has("search_tools")) {
-    const searchTool = createToolSearchTool(params.agent.toolCatalog);
-    session.toolMap.set(searchTool.name, searchTool);
+  if (params.agent.toolCatalog?.length) {
+    if (!session.toolMap.has("search_tools")) {
+      const searchTool = createToolSearchTool(params.agent.toolCatalog);
+      session.toolMap.set(searchTool.name, searchTool);
+    }
+    session.emit({
+      type: "tool.catalog.loaded",
+      runId: session.runId,
+      turn: 0,
+      tools: params.agent.toolCatalog.map((tool) => tool.name),
+    });
   }
 
   return session;
