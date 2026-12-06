@@ -269,6 +269,7 @@ export interface ApprovalDecision {
   editedArguments?: JsonObject;
   autoReviewed?: boolean;
   decidedAtMs?: number;
+  matchedRuleId?: string;
 }
 
 export type ExecutionStepKind =

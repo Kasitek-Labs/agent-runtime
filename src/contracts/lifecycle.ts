@@ -89,6 +89,8 @@ export function transitionRunStatus(from: RunStatus, to: RunStatus): RunStatus {
 export interface PendingApproval {
   opId: string;
   requestId?: string;
+  agentId?: string;
+  conversationId?: string;
   callId: string;
   toolName: string;
   displayName?: string;
@@ -123,7 +125,7 @@ export interface RunState {
   turn: number;
   messages: Message[];
   counters: RunCounters;
-  pendingApproval?: PendingApproval;
+  pendingApprovals?: PendingApproval[];
   /** Sticky approval decisions keyed by approval scope. */
   approvalDecisions?: Record<string, import("./approvals.js").ToolApprovalDecision>;
   /** Catalog tool names that were loaded in this run. Rehydrated on resume. */

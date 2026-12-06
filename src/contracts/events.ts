@@ -296,7 +296,30 @@ export type RunEvent =
   | {
       type: "run.waiting";
       runId: string;
-      pendingApproval: PendingApproval;
+      pendingApprovals: PendingApproval[];
+    }
+  | {
+      type: "approval.requested";
+      runId: string;
+      turn: number;
+      request: PendingApproval;
+    }
+  | {
+      type: "approval.decided";
+      runId: string;
+      turn: number;
+      requestId: string;
+      approved: boolean;
+      scope?: string;
+      reason?: string;
+      autoReviewed?: boolean;
+      decidedBy?: string;
+    }
+  | {
+      type: "approval.expired";
+      runId: string;
+      turn: number;
+      requestId: string;
     }
   | {
       type: "session.spawned";
@@ -354,7 +377,7 @@ export type RunEvent =
       type: "session.approval_required";
       runId: string;
       sessionId: string;
-      pendingApproval: PendingApproval;
+      pendingApprovals: PendingApproval[];
     }
   | {
       type: "session.error";
@@ -444,7 +467,7 @@ export type RunOutcome =
   | {
       status: "Waiting";
       runId: string;
-      pendingApproval: PendingApproval;
+      pendingApprovals: PendingApproval[];
       counters: RunCounters;
       state: RunState;
     }

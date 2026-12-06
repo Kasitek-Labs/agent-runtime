@@ -135,7 +135,7 @@ export function createDelegationTool(options: DelegationToolOptions): ToolDefini
       return {
         status: "Waiting",
         childRunId: outcome.runId,
-        pendingApproval: outcome.pendingApproval as unknown as JsonObject,
+        pendingApprovals: outcome.pendingApprovals as unknown as JsonObject,
       };
     },
   };

@@ -50,6 +50,7 @@ export interface McpClientTransport {
     name: string,
     args: JsonObject,
     signal?: AbortSignal,
+    meta?: JsonObject,
   ): Promise<McpCallToolResult>;
 }
 
@@ -140,8 +141,13 @@ class HttpMcpTransport implements McpClientTransport {
     name: string,
     args: JsonObject,
     signal?: AbortSignal,
+    meta?: JsonObject,
   ): Promise<McpCallToolResult> {
-    const result = (await this.rpc("tools/call", { name, arguments: args }, signal)) as {
+    const result = (await this.rpc(
+      "tools/call",
+      { name, arguments: args, ...(meta ? { _meta: meta } : {}) },
+      signal,
+    )) as {
       content?: JsonValue;
       isError?: boolean;
       structuredContent?: JsonValue;
@@ -211,7 +217,10 @@ export class McpToolAdapter {
               ? (args, identity) => approvalOption(desc.name, args, identity)
               : approvalOption,
           execute: async (args, ctx) => {
-            const res = await this.transport.callTool(desc.name, args, ctx.signal);
+            const meta = ctx.idempotencyKey
+              ? { "kasitek/idempotencyKey": ctx.idempotencyKey }
+              : undefined;
+            const res = await this.transport.callTool(desc.name, args, ctx.signal, meta);
             if (res.isError) {
               throw new ToolExecutionError(
                 `MCP tool "${desc.name}" failed: ${mcpErrorText(res.content)}`,

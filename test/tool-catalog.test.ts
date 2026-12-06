@@ -250,7 +250,7 @@ describe("tool catalog", () => {
     );
     expect(waiting.status).toBe("Waiting");
     if (waiting.status !== "Waiting") throw new Error("Expected Waiting");
-    replay.supplyApproval(waiting.pendingApproval.opId, { approved: true });
+    replay.supplyApproval(waiting.pendingApprovals[0]!.opId, { approved: true });
     const resumed = await runtime.resume(agent({ toolCatalog: catalog }), waiting.state);
     expect(resumed.status).toBe("Completed");
     expect(refunds).toBe(1);

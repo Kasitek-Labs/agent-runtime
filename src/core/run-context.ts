@@ -530,7 +530,7 @@ export async function flushPendingSteers(
   if (session.pendingSteers.length === 0) {
     return false;
   }
-  session.state.pendingApproval = undefined;
+  session.state.pendingApprovals = undefined;
 
   const existingToolCallIds = new Set<string>();
   const lastAssistantIdx = [...session.state.messages]
@@ -633,7 +633,7 @@ export async function settleCancelled(session: RunSession, reason: string): Prom
   session.settlingTerminal = true;
   const cleanReason = session.redactor.redactString(reason);
   if (!isTerminalStatus(session.state.status)) {
-    session.state.pendingApproval = undefined;
+    session.state.pendingApprovals = undefined;
     await setRunStatus(session, "Cancelled");
     session.emit({
       type: "run.cancelled",
@@ -658,7 +658,7 @@ export async function settleFailed(session: RunSession, err: unknown): Promise<R
   const retryable = err instanceof RuntimeError ? err.retryable : false;
 
   if (!isTerminalStatus(session.state.status)) {
-    session.state.pendingApproval = undefined;
+    session.state.pendingApprovals = undefined;
     session.state.error = { code, message };
     await setRunStatus(session, "Failed");
     session.emit({

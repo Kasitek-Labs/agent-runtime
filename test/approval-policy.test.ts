@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   approvalFingerprint,
+  approvalIdempotencyKey,
   approvalScopeKey,
   evaluateApproval,
   inferToolRisk,
@@ -99,6 +100,30 @@ describe("approval policy", () => {
     expect(a).toMatch(/^[a-f0-9]{64}$/);
   });
 
+  it("builds deterministic idempotency keys for approve and resume", async () => {
+    const first = await approvalIdempotencyKey({
+      runId: "run-1",
+      callId: "call-1",
+      tool: tool(),
+      args: { b: 2, a: 1 },
+    });
+    const second = await approvalIdempotencyKey({
+      runId: "run-1",
+      callId: "call-1",
+      tool: tool(),
+      args: { a: 1, b: 2 },
+    });
+    const otherCall = await approvalIdempotencyKey({
+      runId: "run-1",
+      callId: "call-2",
+      tool: tool(),
+      args: { a: 1, b: 2 },
+    });
+    expect(first).toBe(second);
+    expect(first).not.toBe(otherCall);
+    expect(first).toMatch(/^[a-f0-9]{64}$/);
+  });
+
   it("builds scope keys", () => {
     const request: ToolApprovalRequest = {
       id: "req-1",
@@ -122,6 +147,37 @@ describe("approval policy", () => {
     expect(approvalScopeKey(request, "tool")).toBe("tool:mcp:mcp_linear__delete_project");
     expect(approvalScopeKey(request, "connection")).toContain("linear");
     expect(approvalScopeKey(request, "target")).toContain("P-KAS-16");
+  });
+
+  it("hard-denies secrets and system destruction in every mode", () => {
+    expect(
+      evaluate(tool({ name: "read_secret_value", risk: "read" }), { mode: "full" }).action,
+    ).toBe("deny");
+    expect(
+      evaluate(tool({ name: "drop_database", risk: "destructive" }), { mode: "full" })
+        .hardDenied,
+    ).toBe(true);
+    expect(
+      evaluate(tool({ name: "delete_project", risk: "destructive" }), { mode: "ask" }).action,
+    ).toBe("ask");
+    expect(
+      evaluate(tool({ name: "list_admin_users", risk: "read" }), { mode: "full" }).action,
+    ).toBe("allow");
+  });
+
+  it("matches rule patterns expressed as arrays", () => {
+    const result = evaluate(tool({ name: "mcp_linear__delete_project", risk: "destructive" }), {
+      mode: "full",
+      rules: [
+        {
+          id: "deny-linear-and-stash",
+          match: { tool: ["mcp_linear__delete_*", "mcp_stash__delete_*"] },
+          action: "deny",
+        },
+      ],
+    });
+    expect(result.action).toBe("deny");
+    expect(result.matchedRuleId).toBe("deny-linear-and-stash");
   });
 
   it("keeps tool-level requiresApproval when no policy is configured", () => {

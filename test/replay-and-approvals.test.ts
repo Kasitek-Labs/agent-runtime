@@ -92,7 +92,7 @@ describe("ReplayTestAdapter crash recovery & approval suspend/resume", () => {
     expect(refundCount).toBe(0);
 
     if (waitingOutcome.status !== "Waiting") throw new Error("Expected Waiting");
-    replay1.supplyApproval(waitingOutcome.pendingApproval.opId, {
+    replay1.supplyApproval(waitingOutcome.pendingApprovals[0]!.opId, {
       approved: true,
       decidedBy: "enoch",
     });

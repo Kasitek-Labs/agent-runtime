@@ -22,10 +22,10 @@ export interface ToolAnnotations {
 
 export interface ApprovalRuleMatch {
   source?: ToolSource | readonly ToolSource[];
-  tool?: string;
-  connection?: string;
+  tool?: string | readonly string[];
+  connection?: string | readonly string[];
   risk?: ToolRisk | readonly ToolRisk[];
-  target?: string;
+  target?: string | readonly string[];
 }
 
 export interface ApprovalRule {
@@ -47,6 +47,8 @@ export interface ApprovalPolicy {
 export interface ToolApprovalRequest {
   id: string;
   runId: string;
+  agentId?: string;
+  conversationId?: string;
   callId: string;
   toolName: string;
   displayName?: string;
@@ -75,6 +77,7 @@ export interface ToolApprovalDecision {
   decidedBy?: string;
   decidedAtMs?: number;
   autoReviewed?: boolean;
+  matchedRuleId?: string;
 }
 
 export interface ApprovalStore {
@@ -95,6 +98,8 @@ export interface ApprovalEvaluation {
   reason: string;
   matchedRuleId?: string;
   autoReview: boolean;
+  /** True when a built-in hard-deny rule matched. Hard denies cannot be overridden. */
+  hardDenied?: boolean;
 }
 
 export interface ToolApprovalMetadata {
