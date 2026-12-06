@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createAgentRuntime,
   createMcpToolAdapter,
+  createReplayTestAdapter,
   createScriptedModelAdapter,
   searchToolCatalog,
   type AgentDefinition,
@@ -225,6 +226,34 @@ describe("tool catalog", () => {
     );
     expect(matches.map((entry) => entry.name)).toContain("mcp_stash__list_items");
     expect(matches.map((entry) => entry.name)).toContain("mcp_stash__archive_item");
+  });
+
+  it("resumes an approval for a tool loaded from the catalog", async () => {
+    let refunds = 0;
+    const catalog = [
+      tool("mcp_billing__issue_refund", "Issue a refund for an order", async () => {
+        refunds += 1;
+        return { refunded: true };
+      }),
+    ];
+    catalog[0]!.requiresApproval = true;
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "s1", name: "search_tools", arguments: { query: "issue refund" } }] },
+      { toolCalls: [{ callId: "a1", name: "mcp_billing__issue_refund", arguments: {} }] },
+      { content: "Refund completed." },
+    ]);
+    const replay = createReplayTestAdapter();
+    const runtime = createAgentRuntime({ model, executionAdapter: replay });
+    const waiting = await runtime.run(
+      agent({ toolCatalog: catalog }),
+      { runId: "run-catalog-approval", prompt: "refund" },
+    );
+    expect(waiting.status).toBe("Waiting");
+    if (waiting.status !== "Waiting") throw new Error("Expected Waiting");
+    replay.supplyApproval(waiting.pendingApproval.opId, { approved: true });
+    const resumed = await runtime.resume(agent({ toolCatalog: catalog }), waiting.state);
+    expect(resumed.status).toBe("Completed");
+    expect(refunds).toBe(1);
   });
 
   it("returns the real MCP validation message to the model", async () => {

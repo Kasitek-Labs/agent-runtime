@@ -112,6 +112,8 @@ export interface RunState {
   messages: Message[];
   counters: RunCounters;
   pendingApproval?: PendingApproval;
+  /** Catalog tool names that were loaded in this run. Rehydrated on resume. */
+  loadedTools?: string[];
   finalOutput?: string;
   finishReason?: RunFinishReason;
   /** The limit that forced the run into wrap-up, when applicable. */

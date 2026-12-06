@@ -298,6 +298,9 @@ export function createRunSession(params: {
         loaded.push(tool.name);
       }
       if (loaded.length > 0) {
+        const names = new Set(session.state.loadedTools ?? []);
+        for (const name of loaded) names.add(name);
+        session.state.loadedTools = [...names];
         session.emit({
           type: "tool.loaded",
           runId: session.runId,
@@ -380,6 +383,14 @@ export function createRunSession(params: {
       turn: 0,
       tools: params.agent.toolCatalog.map((tool) => tool.name),
     });
+    const previouslyLoaded = params.resumeFromState?.loadedTools ?? [];
+    if (previouslyLoaded.length > 0) {
+      const byName = new Map(params.agent.toolCatalog.map((tool) => [tool.name, tool]));
+      const tools = previouslyLoaded
+        .map((name) => byName.get(name))
+        .filter((tool): tool is ToolDefinition => tool !== undefined);
+      session.registerTools(tools);
+    }
   }
 
   return session;
