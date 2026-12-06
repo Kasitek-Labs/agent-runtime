@@ -56,6 +56,7 @@ export {
   type DeltaScrubber,
   type SecretRedactor,
 } from "./policy/index.js";
+export * from "./policy/approval-policy.js";
 export {
   LocalExecutionAdapter,
   createLocalExecutionAdapter,

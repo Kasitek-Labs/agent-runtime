@@ -189,6 +189,9 @@ export function createToolSearchTool(
 
   return {
     name,
+    source: "builtin",
+    risk: "read",
+    displayName: "Search tools",
     description:
       "Search the tool catalog for tools that can help with the current task. " +
       "Returns matching tool names and makes them callable on the next turn. " +

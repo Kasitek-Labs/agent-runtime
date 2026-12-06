@@ -13,6 +13,7 @@ export interface McpToolDescriptor {
   name: string;
   description?: string;
   inputSchema?: JsonSchema;
+  annotations?: JsonObject;
 }
 
 export interface McpCallToolResult {
@@ -155,6 +156,15 @@ class HttpMcpTransport implements McpClientTransport {
   }
 }
 
+function normalizeAnnotations(value: JsonObject): import("../../contracts/index.js").ToolAnnotations {
+  const out: import("../../contracts/index.js").ToolAnnotations = {};
+  if (typeof value.readOnlyHint === "boolean") out.readOnlyHint = value.readOnlyHint;
+  if (typeof value.destructiveHint === "boolean") out.destructiveHint = value.destructiveHint;
+  if (typeof value.idempotentHint === "boolean") out.idempotentHint = value.idempotentHint;
+  if (typeof value.openWorldHint === "boolean") out.openWorldHint = value.openWorldHint;
+  return out;
+}
+
 export class McpToolAdapter {
   private readonly transport: McpClientTransport;
   private readonly options: McpToolAdapterOptions;
@@ -194,6 +204,7 @@ export class McpToolAdapter {
           name: exposedName,
           description: desc.description ?? `MCP tool ${desc.name}`,
           inputSchema: desc.inputSchema ?? { type: "object", properties: {} },
+          ...(desc.annotations ? { annotations: normalizeAnnotations(desc.annotations) } : {}),
           requiredGrants,
           requiresApproval:
             typeof approvalOption === "function"

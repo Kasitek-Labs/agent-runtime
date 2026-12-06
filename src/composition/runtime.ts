@@ -2,6 +2,8 @@ import { LocalExecutionAdapter } from "../adapters/execution/local.js";
 import type {
   AgentDefinition,
   ApprovalDecision,
+  ApprovalReviewer,
+  ApprovalStore,
   ExecutionAdapter,
   ExecutionStrategy,
   FollowUpResult,
@@ -31,6 +33,8 @@ export interface AgentRuntimeConfig {
   strategy?: ExecutionStrategy;
   deps?: unknown;
   source?: RunSource;
+  approvalStore?: ApprovalStore;
+  approvalReviewer?: ApprovalReviewer;
 }
 
 export interface RunOptions {
@@ -45,6 +49,8 @@ export interface RunOptions {
   signal?: AbortSignal;
   onEvent?: (event: RunEvent) => void;
   source?: RunSource;
+  approvalStore?: ApprovalStore;
+  approvalReviewer?: ApprovalReviewer;
 }
 
 export interface ResumeOptions extends RunOptions {
@@ -134,6 +140,8 @@ export class AgentRuntime {
   private readonly defaultStrategy?: ExecutionStrategy;
   private readonly defaultDeps?: unknown;
   private readonly defaultSource?: RunSource;
+  private readonly defaultApprovalStore?: ApprovalStore;
+  private readonly defaultApprovalReviewer?: ApprovalReviewer;
 
   constructor(config: AgentRuntimeConfig) {
     this.defaultModel = config.model;
@@ -145,6 +153,8 @@ export class AgentRuntime {
     this.defaultStrategy = config.strategy;
     this.defaultDeps = config.deps;
     this.defaultSource = config.source;
+    this.defaultApprovalStore = config.approvalStore;
+    this.defaultApprovalReviewer = config.approvalReviewer;
   }
 
   start(agent: AgentDefinition, input: RunInput, options: RunOptions = {}): RunHandle {
@@ -161,6 +171,8 @@ export class AgentRuntime {
       deps: options.deps ?? this.defaultDeps,
       signal: options.signal,
       onEvent: options.onEvent,
+      approvalStore: options.approvalStore ?? this.defaultApprovalStore,
+      approvalReviewer: options.approvalReviewer ?? this.defaultApprovalReviewer,
       ...(options.source ?? this.defaultSource
         ? { source: options.source ?? this.defaultSource }
         : {}),
@@ -185,6 +197,8 @@ export class AgentRuntime {
         strategy: options.strategy ?? this.defaultStrategy,
         deps: options.deps ?? this.defaultDeps,
         signal: options.signal,
+        approvalStore: options.approvalStore ?? this.defaultApprovalStore,
+        approvalReviewer: options.approvalReviewer ?? this.defaultApprovalReviewer,
         ...(options.source ?? this.defaultSource
           ? { source: options.source ?? this.defaultSource }
           : {}),
@@ -214,6 +228,8 @@ export class AgentRuntime {
       deps: options.deps ?? this.defaultDeps,
       signal: options.signal,
       onEvent: options.onEvent,
+      approvalStore: options.approvalStore ?? this.defaultApprovalStore,
+      approvalReviewer: options.approvalReviewer ?? this.defaultApprovalReviewer,
       ...(options.source ?? this.defaultSource
         ? { source: options.source ?? this.defaultSource }
         : {}),

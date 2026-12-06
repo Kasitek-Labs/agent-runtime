@@ -4,6 +4,8 @@ import {
   ValidationError,
   type AgentDefinition,
   type ApprovalDecision,
+  type ApprovalReviewer,
+  type ApprovalStore,
   type ChildRunRequest,
   type DelegationPort,
   type ExecutionAdapter,
@@ -56,6 +58,8 @@ export interface ExecuteRunParams {
   onEvent?: (event: RunEvent) => void;
   resumeFromState?: RunState;
   approvalDecision?: ApprovalDecision;
+  approvalStore?: ApprovalStore;
+  approvalReviewer?: ApprovalReviewer;
   deps?: unknown;
   askParent?: (question: string) => Promise<string>;
   source?: RunSource;
@@ -250,6 +254,8 @@ export function startAgentRun(params: ExecuteRunParams): RunHandle {
     ...(params.source ? { source: params.source } : {}),
     ...(params.deps !== undefined ? { deps: params.deps } : {}),
     ...(params.askParent ? { askParent: params.askParent } : {}),
+    ...(params.approvalStore ? { approvalStore: params.approvalStore } : {}),
+    ...(params.approvalReviewer ? { approvalReviewer: params.approvalReviewer } : {}),
   });
   session.delegate = createParentDelegationPort(session, params);
 

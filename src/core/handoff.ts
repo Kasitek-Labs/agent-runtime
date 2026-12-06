@@ -19,6 +19,9 @@ function toolName(agentId: string): string {
 export function createHandoffTool(target: HandoffTarget): ToolDefinition {
   return {
     name: toolName(target.agentId),
+    source: "handoff",
+    risk: "write",
+    displayName: `Transfer to ${target.agentId}`,
     description:
       target.description +
       (target.when ? ` Use when: ${target.when}.` : " Transfer the conversation to this specialist."),

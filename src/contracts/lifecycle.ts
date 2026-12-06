@@ -88,12 +88,24 @@ export function transitionRunStatus(from: RunStatus, to: RunStatus): RunStatus {
 
 export interface PendingApproval {
   opId: string;
+  requestId?: string;
   callId: string;
   toolName: string;
+  displayName?: string;
+  source?: import("./approvals.js").ToolSource;
+  connectionId?: string;
+  target?: string;
+  risk?: import("./approvals.js").ToolRisk;
   arguments: JsonObject;
   actionIndex: number;
   turn: number;
   reason?: string;
+  fingerprint?: string;
+  policyMode?: import("./approvals.js").ApprovalMode;
+  matchedRuleId?: string;
+  scopes?: readonly import("./approvals.js").ApprovalScope[];
+  createdAtMs?: number;
+  expiresAtMs?: number;
 }
 
 export interface RunStateErrorRecord {
@@ -112,6 +124,8 @@ export interface RunState {
   messages: Message[];
   counters: RunCounters;
   pendingApproval?: PendingApproval;
+  /** Sticky approval decisions keyed by approval scope. */
+  approvalDecisions?: Record<string, import("./approvals.js").ToolApprovalDecision>;
   /** Catalog tool names that were loaded in this run. Rehydrated on resume. */
   loadedTools?: string[];
   finalOutput?: string;

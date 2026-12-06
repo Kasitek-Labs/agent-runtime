@@ -21,6 +21,9 @@ export interface DelegationToolOptions {
 export function createDelegationTool(options: DelegationToolOptions): ToolDefinition {
   return {
     name: options.name,
+    source: "delegation",
+    risk: "write",
+    displayName: options.name,
     description: options.description,
     requiredGrants: options.requiredGrants,
     inputSchema: {
