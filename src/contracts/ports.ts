@@ -292,6 +292,8 @@ export interface ExecutionStepContext {
 
 export interface ExecutionAdapter {
   readonly id: string;
+  /** Adapters that can resolve several approval waits in one suspend. */
+  readonly supportsBatchApprovals?: boolean;
   executeStep<T>(context: ExecutionStepContext, fn: () => Promise<T>): Promise<T>;
   awaitApproval(
     context: ExecutionStepContext,

@@ -125,4 +125,191 @@ describe("ReplayTestAdapter crash recovery & approval suspend/resume", () => {
     }
     expect(refundCount).toBe(1); // still 1, never executed on denial
   });
+
+  it("surfaces multiple pending approvals from one turn and resumes them together", async () => {
+    const executed: string[] = [];
+    const firstTool: ToolDefinition = {
+      name: "write_first",
+      description: "First write",
+      requiresApproval: true,
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => {
+        executed.push("first");
+        return { ok: "first" };
+      },
+    };
+    const secondTool: ToolDefinition = {
+      name: "write_second",
+      description: "Second write",
+      requiresApproval: true,
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => {
+        executed.push("second");
+        return { ok: "second" };
+      },
+    };
+    const model = createScriptedModelAdapter([
+      {
+        toolCalls: [
+          { callId: "multi-1", name: "write_first", arguments: {} },
+          { callId: "multi-2", name: "write_second", arguments: {} },
+        ],
+      },
+      { content: "both approved" },
+    ]);
+    const replay = createReplayTestAdapter();
+    const agent: AgentDefinition = {
+      id: "multi-approval",
+      instructions: "Write twice.",
+      model: { model: "scripted" },
+      approvalPolicy: { mode: "ask" },
+      tools: [firstTool, secondTool],
+    };
+    const runtime = createAgentRuntime({ model, executionAdapter: replay });
+    const waiting = await runtime.run(agent, { runId: "run-multi", prompt: "write both" });
+
+    expect(waiting.status).toBe("Waiting");
+    if (waiting.status !== "Waiting") throw new Error("Expected Waiting");
+    expect(waiting.pendingApprovals).toHaveLength(2);
+    expect(waiting.pendingApprovals.map((request) => request.toolName).sort()).toEqual([
+      "write_first",
+      "write_second",
+    ]);
+    expect(executed).toEqual([]);
+
+    const resumed = await runtime.resume(agent, waiting.state, {
+      approvalDecision: waiting.pendingApprovals.map((request) => ({
+        requestId: request.requestId ?? request.opId,
+        approved: true,
+        scope: "once" as const,
+      })),
+    });
+    expect(resumed.status).toBe("Completed");
+    expect(executed).toEqual(["first", "second"]);
+  });
+
+  it("executes an internally resolved approval when a sibling still asks", async () => {
+    const executed: string[] = [];
+    const stickyFirst: ToolDefinition = {
+      name: "write_first",
+      description: "First write",
+      requiresApproval: true,
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => {
+        executed.push("first");
+        return { ok: "first" };
+      },
+    };
+    const second: ToolDefinition = {
+      name: "write_second",
+      description: "Second write",
+      requiresApproval: true,
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => {
+        executed.push("second");
+        return { ok: "second" };
+      },
+    };
+    const model = createScriptedModelAdapter([
+      {
+        toolCalls: [
+          { callId: "mix-1", name: "write_first", arguments: {} },
+          { callId: "mix-2", name: "write_second", arguments: {} },
+        ],
+      },
+      { content: "mixed approvals done" },
+    ]);
+    const replay = createReplayTestAdapter();
+    const agent: AgentDefinition = {
+      id: "mixed-approval",
+      instructions: "Write twice.",
+      model: { model: "scripted" },
+      approvalPolicy: { mode: "ask" },
+      tools: [stickyFirst, second],
+    };
+    const runtime = createAgentRuntime({
+      model,
+      executionAdapter: replay,
+      approvalStore: {
+        async findStickyDecision(request) {
+          if (request.toolName !== "write_first") return undefined;
+          return {
+            requestId: request.id,
+            approved: true,
+            scope: "tool",
+            decidedAtMs: Date.now(),
+          };
+        },
+        async recordDecision() {},
+      },
+    });
+
+    const waiting = await runtime.run(agent, { runId: "run-mixed", prompt: "write both" });
+    expect(waiting.status).toBe("Waiting");
+    if (waiting.status !== "Waiting") throw new Error("Expected Waiting");
+    expect(waiting.pendingApprovals.map((request) => request.toolName)).toEqual(["write_second"]);
+    expect(waiting.state.pendingApprovals).toHaveLength(2);
+    expect(executed).toEqual([]);
+
+    const pending = waiting.pendingApprovals[0]!;
+    const resumed = await runtime.resume(agent, waiting.state, {
+      approvalDecision: {
+        requestId: pending.requestId ?? pending.opId,
+        approved: true,
+        scope: "once",
+      },
+    });
+    expect(resumed.status).toBe("Completed");
+    expect(executed).toEqual(["first", "second"]);
+  });
+
+  it("returns edited arguments to the model as part of the tool result", async () => {
+    let received: unknown;
+    const writeTool: ToolDefinition = {
+      name: "write_value",
+      description: "Write a value",
+      requiresApproval: true,
+      inputSchema: {
+        type: "object",
+        required: ["value"],
+        properties: { value: { type: "string" } },
+      },
+      execute: async (args) => {
+        received = args;
+        return { saved: args.value };
+      },
+    };
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "edit-1", name: "write_value", arguments: { value: "before" } }] },
+      { content: "edited value saved" },
+    ]);
+    const replay = createReplayTestAdapter();
+    const agent: AgentDefinition = {
+      id: "edit-approval",
+      instructions: "Write.",
+      model: { model: "scripted" },
+      approvalPolicy: { mode: "ask" },
+      tools: [writeTool],
+    };
+    const runtime = createAgentRuntime({ model, executionAdapter: replay });
+    const waiting = await runtime.run(agent, { runId: "run-edit-result", prompt: "write" });
+    expect(waiting.status).toBe("Waiting");
+    if (waiting.status !== "Waiting") throw new Error("Expected Waiting");
+    const pending = waiting.pendingApprovals[0]!;
+    const resumed = await runtime.resume(agent, waiting.state, {
+      approvalDecision: {
+        requestId: pending.requestId ?? pending.opId,
+        approved: true,
+        scope: "once",
+        editedArguments: { value: "after" },
+      },
+    });
+    expect(resumed.status).toBe("Completed");
+    expect(received).toEqual({ value: "after" });
+    const toolMessage = resumed.state.messages.find((message) => message.role === "tool");
+    expect(toolMessage?.content).toEqual({
+      result: { saved: "after" },
+      editedArguments: { value: "after" },
+    });
+  });
 });

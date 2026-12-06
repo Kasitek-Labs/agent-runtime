@@ -57,7 +57,7 @@ export interface ExecuteRunParams {
   signal?: AbortSignal;
   onEvent?: (event: RunEvent) => void;
   resumeFromState?: RunState;
-  approvalDecision?: ApprovalDecision;
+  approvalDecision?: ApprovalDecision | readonly ApprovalDecision[];
   approvalStore?: ApprovalStore;
   approvalReviewer?: ApprovalReviewer;
   deps?: unknown;

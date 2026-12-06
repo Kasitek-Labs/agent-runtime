@@ -16,6 +16,7 @@ export interface ReplayTestAdapterOptions {
 
 export class ReplayTestAdapter implements ExecutionAdapter {
   readonly id = "replay-test";
+  readonly supportsBatchApprovals = true;
   private readonly journal = new Map<string, unknown>();
   private readonly approvals = new Map<string, ApprovalDecision>();
   private readonly firedCrashBefore = new Set<string>();

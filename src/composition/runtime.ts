@@ -54,7 +54,7 @@ export interface RunOptions {
 }
 
 export interface ResumeOptions extends RunOptions {
-  approvalDecision?: ApprovalDecision;
+  approvalDecision?: ApprovalDecision | readonly ApprovalDecision[];
 }
 
 class AsyncEventStream implements RunStream {

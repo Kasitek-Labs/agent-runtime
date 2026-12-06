@@ -110,6 +110,9 @@ export interface PendingApproval {
   expiresAtMs?: number;
   approvalsRequired?: number;
   escalation?: import("./approvals.js").ApprovalEscalation;
+  /** Resolved internally (auto-review or sticky scope) and executed on resume. */
+  resolved?: boolean;
+  decision?: import("./approvals.js").ToolApprovalDecision;
 }
 
 export interface RunStateErrorRecord {
