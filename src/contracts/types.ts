@@ -29,6 +29,15 @@ export interface RunIdentity {
   grants: readonly string[];
 }
 
+export type LimitReason =
+  | "turns"
+  | "tool_calls"
+  | "input_tokens"
+  | "output_tokens"
+  | "total_tokens"
+  | "cost"
+  | "duration";
+
 export interface ModelPricing {
   inputPerMillionUsd?: number;
   outputPerMillionUsd?: number;
@@ -59,8 +68,13 @@ export interface ModelFallback {
 export interface RunLimits {
   maxTurns?: number;
   maxToolCalls?: number;
-  /** Maximum calls to any single tool in one run. Defaults to 3. */
+  /**
+   * @deprecated Per-tool-name caps are no longer enforced. Loop protection uses
+   * repeated-call fingerprints. Kept for config compatibility.
+   */
   maxCallsPerTool?: number;
+  /** Maximum number of catalog tools that can be loaded in one run. Defaults to 20. */
+  maxLoadedTools?: number;
   maxConcurrentTools?: number;
   maxDurationMs?: number;
   wrapUpAtRemainingTurns?: number;

@@ -43,6 +43,11 @@ export interface ToolExecutionContext {
   deps?: unknown;
   metadata?: JsonObject;
   onEvent?: (event: RunEvent) => void;
+  /**
+   * Register catalog tools for the next model turn. Returns the names that
+   * were actually loaded (some may be skipped by the per-run cap).
+   */
+  registerTools?: (tools: readonly ToolDefinition[]) => readonly string[];
 }
 
 export interface ToolDefinition {
@@ -143,6 +148,8 @@ export interface AgentDefinition {
   tuning?: string;
   model: ModelConfig;
   tools?: readonly ToolDefinition[];
+  /** Tools that can be discovered and loaded on demand by the runtime. */
+  toolCatalog?: readonly ToolDefinition[];
   limits?: RunLimits;
   budget?: CommercialBudget;
   context?: ContextPolicy;

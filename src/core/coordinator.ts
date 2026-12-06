@@ -183,7 +183,10 @@ async function driveSession(
       timestampMs: Date.now(),
     });
 
-    session.toolMap = validateAgentDefinition(session.agent);
+    session.toolMap = new Map([
+      ...session.toolMap,
+      ...validateAgentDefinition(session.agent),
+    ]);
     assertNotAborted(session.signal);
 
     if (resumeFromState) {

@@ -88,7 +88,7 @@ describe("v0.2 runtime features", () => {
     expect(repeated).toBeTruthy();
   });
 
-  it("stops calling the same tool after the per-run limit", async () => {
+  it("allows many distinct calls to the same tool in one run", async () => {
     let executions = 0;
     const model = createScriptedModelAdapter([
       { toolCalls: [{ callId: "c1", name: "echo", arguments: { value: "1" } }] },
@@ -115,12 +115,38 @@ describe("v0.2 runtime features", () => {
       { prompt: "go" },
     );
     expect(result.status).toBe("Completed");
-    expect(executions).toBe(3);
-    expect(
-      model.calls[4]?.messages.some((message) =>
-        JSON.stringify(message.content).includes("per-run call limit"),
-      ),
-    ).toBe(true);
+    expect(executions).toBe(4);
+    expect(result.status === "Completed" ? result.finishReason : undefined).toBe("stop");
+  });
+
+  it("wraps up after repeated identical calls instead of a per-tool cap", async () => {
+    let executions = 0;
+    const model = createScriptedModelAdapter([
+      { toolCalls: [{ callId: "c1", name: "echo", arguments: { value: "same" } }] },
+      { toolCalls: [{ callId: "c2", name: "echo", arguments: { value: "same" } }] },
+      { toolCalls: [{ callId: "c3", name: "echo", arguments: { value: "same" } }] },
+      { content: "done" },
+    ]);
+    const result = await createAgentRuntime({ model }).run(
+      agent({
+        tools: [
+          {
+            name: "echo",
+            description: "Echo",
+            inputSchema: { type: "object", properties: { value: { type: "string" } } },
+            execute: async (args) => {
+              executions += 1;
+              return args;
+            },
+          },
+        ],
+      }),
+      { prompt: "go" },
+    );
+    expect(result.status).toBe("Completed");
+    expect(executions).toBe(1);
+    expect(result.status === "Completed" ? result.finishReason : undefined).toBe("budget");
+    expect(result.state.wrapUpReason).toBe("tool_calls");
   });
 
   it("applies prepareStep tool selection and stopWhen", async () => {

@@ -11,3 +11,4 @@ export * from "./session-tools.js";
 export * from "./conversation.js";
 export * from "./handoff-context.js";
 export * from "./session-tree.js";
+export * from "./tool-search.js";

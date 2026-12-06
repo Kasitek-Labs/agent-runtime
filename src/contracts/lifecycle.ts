@@ -4,6 +4,7 @@ import type {
   CompactionRecord,
   ContextEnrichment,
   JsonObject,
+  LimitReason,
   Message,
   RunCounters,
   RunFinishReason,
@@ -113,6 +114,8 @@ export interface RunState {
   pendingApproval?: PendingApproval;
   finalOutput?: string;
   finishReason?: RunFinishReason;
+  /** The limit that forced the run into wrap-up, when applicable. */
+  wrapUpReason?: LimitReason;
   error?: RunStateErrorRecord;
   compaction?: CompactionRecord;
   enrichments?: ContextEnrichment[];

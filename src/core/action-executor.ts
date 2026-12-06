@@ -6,6 +6,7 @@ import {
   ReplayCrashError,
   RunCancelledError,
   TerminalRunError,
+  ToolExecutionError,
   ValidationError,
   type ApprovalDecision,
   type JsonValue,
@@ -79,11 +80,22 @@ function preflightAction(
 
   const tool = toolMap.get(toolCall.name);
   if (!tool) {
+    const inCatalog = session.agent.toolCatalog?.some((candidate) => candidate.name === toolCall.name);
     return {
       kind: "immediate_error",
       toolCall,
       actionIndex,
-      content: { error: `Unknown tool "${toolCall.name}"` },
+      content: inCatalog
+        ? {
+            error:
+              `Tool "${toolCall.name}" exists but is not loaded. ` +
+              `Call search_tools with query "${toolCall.name}" to load it, then call it again.`,
+          }
+        : {
+            error:
+              `Unknown tool "${toolCall.name}". ` +
+              "Use search_tools to find the right tool before calling it.",
+          },
     };
   }
 
@@ -286,6 +298,7 @@ async function invokeToolStep(
               throw new HandoffSignal(request);
             },
             ...(session.askParent ? { askParent: session.askParent } : {}),
+            registerTools: (tools) => session.registerTools(tools),
           });
           if (timeoutMs > 0) {
             let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
@@ -388,7 +401,10 @@ async function invokeToolStep(
       throw new SteerInterruptSignal();
     }
     isError = true;
-    result = { error: toErrorMessage(err) };
+    result =
+      err instanceof ToolExecutionError && err.details
+        ? { error: err.message, ...err.details }
+        : { error: toErrorMessage(err) };
   } finally {
     span.end({ toolName: entry.toolCall.name, isError });
   }
@@ -542,31 +558,6 @@ export async function runActionBatch(
 
     const actionIndex = startIndex + offset;
     const toolCall = slice[offset]!;
-    const maxCallsPerTool = session.agent.limits?.maxCallsPerTool ?? 3;
-    const callCount = (session.toolCallCounts.get(toolCall.name) ?? 0) + 1;
-    session.toolCallCounts.set(toolCall.name, callCount);
-    if (callCount > maxCallsPerTool) {
-      session.wrapUpReason = session.wrapUpReason ?? "tool_calls";
-      session.emit({
-        type: "tool.requested",
-        runId: session.runId,
-        turn: session.state.turn,
-        callId: toolCall.callId,
-        toolName: toolCall.name,
-        arguments: toolCall.arguments,
-      });
-      await recordToolResult(
-        session,
-        toolCall.callId,
-        toolCall.name,
-        {
-          skipped: true,
-          reason: `Tool ${toolCall.name} reached its per-run call limit. Use the previous result.`,
-        },
-        true,
-      );
-      continue;
-    }
     const cacheKey = toolCallKey(toolCall);
     if (session.toolCallCache.has(cacheKey)) {
       session.repeatedToolCalls += 1;
@@ -589,8 +580,14 @@ export async function runActionBatch(
         },
         false,
       );
-      if (session.repeatedToolCalls >= 2) {
-        session.wrapUpReason = session.wrapUpReason ?? "tool_calls";
+      if (session.repeatedToolCalls >= 2 && session.wrapUpReason === undefined) {
+        session.wrapUpReason = "tool_calls";
+        session.emit({
+          type: "run.wrapup_started",
+          runId: session.runId,
+          turn: session.state.turn,
+          reason: "tool_calls",
+        });
       }
       continue;
     }
@@ -604,6 +601,7 @@ export async function runActionBatch(
     if (entry.kind === "immediate_error") {
       const segRes = await runReadySegment(session, readySegment.splice(0), toolCalls);
       if (segRes.interruptedBySteer) return undefined;
+      session.toolCallCache.set(cacheKey, entry.content);
       await recordToolResult(session, entry.toolCall.callId, entry.toolCall.name, entry.content, true);
       continue;
     }

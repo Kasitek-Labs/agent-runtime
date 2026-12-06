@@ -54,10 +54,47 @@ function hashString(input: string): string {
   return (hash >>> 0).toString(16);
 }
 
-function ensureFinalOutput(content: string): string {
-  return content.trim()
-    ? content
-    : "I couldn't produce a final answer from the available tool results. Please try again with a narrower request.";
+function limitLabel(reason: LimitReason): string {
+  switch (reason) {
+    case "turns":
+      return "turn";
+    case "tool_calls":
+      return "tool-call";
+    case "input_tokens":
+    case "output_tokens":
+    case "total_tokens":
+      return "token";
+    case "cost":
+      return "cost";
+    case "duration":
+      return "time";
+  }
+}
+
+function lastToolSummary(session: RunSession): string | undefined {
+  const message = [...session.state.messages]
+    .reverse()
+    .find((candidate) => candidate.role === "tool");
+  if (!message) return undefined;
+  const raw =
+    typeof message.content === "string"
+      ? message.content
+      : JSON.stringify(message.content);
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > 400 ? `${trimmed.slice(0, 397)}...` : trimmed;
+}
+
+function ensureFinalOutput(content: string, session?: RunSession): string {
+  if (content.trim()) return content;
+  if (session?.wrapUpReason) {
+    const summary = lastToolSummary(session);
+    return (
+      `I stopped because I reached the ${limitLabel(session.wrapUpReason)} limit for this run.` +
+      (summary ? ` Here is the latest tool result: ${summary}` : " I do not have a complete answer from the available tool results.")
+    );
+  }
+  return "I couldn't produce a final answer from the available tool results. Please try again with a narrower request.";
 }
 
 function limitToPauseReason(reason: LimitReason): PauseReason {
@@ -366,7 +403,10 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
   session.emit({ type: "turn.started", runId, turn: state.turn });
   session.emit({ type: "step.started", runId, turn: state.turn, step: "context" });
 
-  const authorizedTools = filterAuthorizedTools(agent.tools ?? [], identity);
+  const authorizedTools = filterAuthorizedTools(
+    [...session.toolMap.values()],
+    identity,
+  );
   let step = applyPreparedStep(
     {
       model: agent.model,
@@ -801,7 +841,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     }
 
     if (agent.stopWhen?.({ runId, turn: state.turn, state, response })) {
-      return settleCompleted(session, ensureFinalOutput(cleanContent), "stop");
+      return settleCompleted(session, ensureFinalOutput(cleanContent, session), "stop");
     }
 
     const output = agent.hooks?.onOutput
@@ -820,7 +860,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     }
     return settleCompleted(
       session,
-      ensureFinalOutput(output),
+      ensureFinalOutput(output, session),
       session.wrapUpReason !== undefined ? "budget" : "stop",
     );
   }
@@ -831,8 +871,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     }
     return settleCompleted(
       session,
-      cleanContent ||
-        "I reached the working limit for this task. Here is what I have so far; you can continue from here.",
+      ensureFinalOutput(cleanContent, session),
       "budget",
     );
   }
