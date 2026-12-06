@@ -502,7 +502,7 @@ describe("v0.2 context policy, budgets, and safety", () => {
     ]);
     const model = createScriptedModelAdapter([{ content: "Five days." }]);
     const result = await createAgentRuntime({ model, knowledge }).run(
-      agent({ retrieval: { knowledge: { limit: 3 } } }),
+      agent({ retrieval: { mode: "once-per-input", knowledge: { limit: 3 } } }),
       { prompt: "refund policy" },
     );
     expect(result.status).toBe("Completed");

@@ -454,7 +454,6 @@ class LocalAgentSession implements AgentSessionHandle {
           outcome.output,
           {
             metadata: {
-              trust: "untrusted",
               finishReason: outcome.finishReason,
               counters: outcome.counters as unknown as JsonObject,
             },

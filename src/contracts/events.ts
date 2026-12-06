@@ -3,11 +3,14 @@ import type {
   JsonObject,
   JsonValue,
   Citation,
+  LimitReason,
   RunCounters,
   RunFinishReason,
   ToolCallRequest,
   UsageMetrics,
 } from "./types.js";
+
+export type { LimitReason } from "./types.js";
 import type { AgentMessage, AgentSessionMode, AgentSessionStatus, ContextFork } from "./orchestration.js";
 
 export type PauseReason =
@@ -17,15 +20,6 @@ export type PauseReason =
   | "duration_limit"
   | "approval"
   | "crash";
-
-export type LimitReason =
-  | "turns"
-  | "tool_calls"
-  | "input_tokens"
-  | "output_tokens"
-  | "total_tokens"
-  | "cost"
-  | "duration";
 
 export type RunEvent =
   | {
@@ -137,6 +131,25 @@ export type RunEvent =
       originalLength: number;
       previewLength: number;
       artifactRef?: string;
+    }
+  | {
+      type: "tool.catalog.loaded";
+      runId: string;
+      turn: number;
+      tools: readonly string[];
+    }
+  | {
+      type: "tool.search";
+      runId: string;
+      turn: number;
+      query: string;
+      matches: readonly string[];
+    }
+  | {
+      type: "tool.loaded";
+      runId: string;
+      turn: number;
+      tools: readonly string[];
     }
   | {
       type: "tool.timed_out";

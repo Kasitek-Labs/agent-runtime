@@ -20,8 +20,11 @@ export interface ResolvedContextPolicy {
   summaryMaxTokens: number;
   toolOutputMaxTokens: number;
   summarizer?: ContextPolicy["summarizer"];
-  source: "model" | "context" | "legacy" | "none";
+  source: "model" | "context" | "legacy" | "default" | "none";
 }
+
+/** Conservative window when the provider or model does not publish one. */
+const DEFAULT_CONTEXT_WINDOW = 32_000;
 
 function clampRatio(value: number | undefined, fallback: number, name: string): number {
   const v = value ?? fallback;
@@ -53,9 +56,11 @@ export function resolveContextPolicy(
   const overrideTokens = context.overrideTokens ?? legacyWindow;
   const rawWindow = overrideTokens ?? modelWindow;
   const contextWindow =
-    rawWindow !== undefined && context.costWindowCap !== undefined
-      ? Math.min(rawWindow, context.costWindowCap)
-      : rawWindow;
+    rawWindow !== undefined
+      ? context.costWindowCap !== undefined
+        ? Math.min(rawWindow, context.costWindowCap)
+        : rawWindow
+      : DEFAULT_CONTEXT_WINDOW;
   const source: ResolvedContextPolicy["source"] =
     overrideTokens !== undefined
       ? legacyWindow !== undefined
@@ -63,7 +68,7 @@ export function resolveContextPolicy(
         : "context"
       : modelWindow !== undefined
         ? "model"
-        : "none";
+        : "default";
 
   const defaultBackground = legacyWindow !== undefined ? 1 : 0.65;
   const defaultCompact = legacyWindow !== undefined ? 1 : 0.8;
@@ -109,8 +114,8 @@ export function resolveContextPolicy(
   const maxToolResultTokens =
     context.maxToolResultTokens ??
     (usableTokens !== undefined
-      ? Math.min(12_000, Math.floor(usableTokens * 0.1))
-      : 12_000);
+      ? Math.min(4_000, Math.floor(usableTokens * 0.1))
+      : 4_000);
 
   return {
     ...(contextWindow !== undefined ? { contextWindow } : {}),

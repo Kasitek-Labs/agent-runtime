@@ -22,6 +22,16 @@ export class RetryableOperationError extends RuntimeError {
   }
 }
 
+/**
+ * A tool executed but failed in a way the model can understand and correct.
+ * The message is returned to the model as the tool result.
+ */
+export class ToolExecutionError extends RuntimeError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super("TOOL_EXECUTION_ERROR", message, { retryable: false, details });
+  }
+}
+
 export class TerminalRunError extends RuntimeError {
   constructor(message: string, details?: Record<string, unknown>, cause?: unknown) {
     super("TERMINAL_RUN_ERROR", message, { retryable: false, details, cause });

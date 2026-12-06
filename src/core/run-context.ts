@@ -36,6 +36,7 @@ import {
   systemRunSource,
 } from "../contracts/index.js";
 import { computeCostUsd, createSecretRedactor, type SecretRedactor } from "../policy/index.js";
+import { authorizeTool } from "../policy/policy-engine.js";
 import {
   resolveContextPolicy,
   type ResolvedContextPolicy,
@@ -44,6 +45,7 @@ import { estimateTextTokens } from "../context/context-engine.js";
 import { buildSteerOpId } from "./op-id.js";
 import { buildHandoffInput } from "./handoff-context.js";
 import { assertAgentCompatible, migrateRunState } from "./state.js";
+import { createToolSearchTool } from "./tool-search.js";
 
 export class SteerInterruptSignal extends Error {
   constructor() {
@@ -69,7 +71,10 @@ export interface RunSession {
   readonly source: RunSource;
   pricingKnown: boolean;
   delegate?: DelegationPort;
-  toolMap: ReadonlyMap<string, ToolDefinition>;
+  toolMap: Map<string, ToolDefinition>;
+  dynamicTools: Set<string>;
+  toolCallCache: Map<string, JsonValue>;
+  repeatedToolCalls: number;
   readonly signal: AbortSignal;
   readonly runAbortController: AbortController;
   stepAbortController?: AbortController;
@@ -89,6 +94,7 @@ export interface RunSession {
   now(): number;
   newId(prefix: string): string;
   emit(event: RunEvent): void;
+  registerTools(tools: readonly ToolDefinition[]): readonly string[];
   steer(message: string): Promise<SteerResult>;
   followUp(message: string): Promise<FollowUpResult>;
   cancel(reason?: string): void;
@@ -97,6 +103,21 @@ export interface RunSession {
 export function toErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   return String(err);
+}
+
+function assertToolDefinition(tool: ToolDefinition): void {
+  if (!tool.name || !tool.name.trim()) {
+    throw new ValidationError("ToolDefinition.name must be a non-empty string");
+  }
+  if (!tool.description || !tool.description.trim()) {
+    throw new ValidationError(`ToolDefinition "${tool.name}" must have a description`);
+  }
+  if (!tool.inputSchema || typeof tool.inputSchema !== "object") {
+    throw new ValidationError(`ToolDefinition "${tool.name}" must have an input schema`);
+  }
+  if (typeof tool.execute !== "function") {
+    throw new ValidationError(`ToolDefinition "${tool.name}" must have an execute function`);
+  }
 }
 
 export function validateAgentDefinition(agent: AgentDefinition): Map<string, ToolDefinition> {
@@ -108,9 +129,7 @@ export function validateAgentDefinition(agent: AgentDefinition): Map<string, Too
   }
   const toolMap = new Map<string, ToolDefinition>();
   for (const tool of agent.tools ?? []) {
-    if (!tool.name || !tool.name.trim()) {
-      throw new ValidationError("ToolDefinition.name must be a non-empty string");
-    }
+    assertToolDefinition(tool);
     if (toolMap.has(tool.name)) {
       throw new ValidationError(`Duplicate tool name "${tool.name}" in AgentDefinition`);
     }
@@ -241,7 +260,10 @@ export function createRunSession(params: {
     startedAtMs: source.now(),
     source,
     pricingKnown: Boolean(params.agent.model.pricing ?? params.model.pricing),
-    toolMap: params.toolMap ?? new Map(),
+    toolMap: new Map(params.toolMap ?? []),
+    dynamicTools: new Set(),
+    toolCallCache: new Map(),
+    repeatedToolCalls: 0,
     signal: runAbortController.signal,
     runAbortController,
     state,
@@ -259,6 +281,34 @@ export function createRunSession(params: {
     newId: (prefix) => source.id(prefix),
     emit(event) {
       params.onEvent?.(event);
+    },
+    registerTools(tools: readonly ToolDefinition[]): readonly string[] {
+      const maxLoadedTools = session.agent.limits?.maxLoadedTools ?? 20;
+      const loaded: string[] = [];
+      for (const tool of tools) {
+        if (session.toolMap.has(tool.name)) {
+          loaded.push(tool.name);
+          continue;
+        }
+        if (session.dynamicTools.size >= maxLoadedTools) break;
+        if (!authorizeTool(tool, session.identity).authorized) continue;
+        assertToolDefinition(tool);
+        session.toolMap.set(tool.name, tool);
+        session.dynamicTools.add(tool.name);
+        loaded.push(tool.name);
+      }
+      if (loaded.length > 0) {
+        const names = new Set(session.state.loadedTools ?? []);
+        for (const name of loaded) names.add(name);
+        session.state.loadedTools = [...names];
+        session.emit({
+          type: "tool.loaded",
+          runId: session.runId,
+          turn: session.state.turn,
+          tools: loaded,
+        });
+      }
+      return loaded;
     },
     async steer(message: string): Promise<SteerResult> {
       if (isTerminalStatus(session.state.status) || session.settlingTerminal) {
@@ -322,6 +372,27 @@ export function createRunSession(params: {
     },
   };
 
+  if (params.agent.toolCatalog?.length) {
+    if (!session.toolMap.has("search_tools")) {
+      const searchTool = createToolSearchTool(params.agent.toolCatalog);
+      session.toolMap.set(searchTool.name, searchTool);
+    }
+    session.emit({
+      type: "tool.catalog.loaded",
+      runId: session.runId,
+      turn: 0,
+      tools: params.agent.toolCatalog.map((tool) => tool.name),
+    });
+    const previouslyLoaded = params.resumeFromState?.loadedTools ?? [];
+    if (previouslyLoaded.length > 0) {
+      const byName = new Map(params.agent.toolCatalog.map((tool) => [tool.name, tool]));
+      const tools = previouslyLoaded
+        .map((name) => byName.get(name))
+        .filter((tool): tool is ToolDefinition => tool !== undefined);
+      session.registerTools(tools);
+    }
+  }
+
   return session;
 }
 
@@ -380,6 +451,7 @@ export async function recordToolResult(
       preview,
       originalLength: raw.length,
       originalType: typeof scrubbed,
+      note: "The result was truncated. Use a smaller limit or request fewer fields to see the rest.",
       ...(artifactRef !== undefined ? { artifactRef } : {}),
     };
     truncated = true;
@@ -604,6 +676,9 @@ export async function settleCompleted(
   const cleanOutput = session.redactor.redactString(output);
   session.state.finalOutput = cleanOutput;
   session.state.finishReason = finishReason;
+  if (session.wrapUpReason !== undefined) {
+    session.state.wrapUpReason = session.wrapUpReason;
+  }
   const citations = collectCitations(session);
   if (citations.length > 0) session.state.citations = citations;
   await setRunStatus(session, "Completed");
@@ -643,17 +718,17 @@ export async function settleCompleted(
 
 function collectCitations(session: RunSession): NonNullable<RunState["citations"]> {
   const byId = new Map<string, NonNullable<RunState["citations"]>[number]>();
-  for (const enrichment of session.state.enrichments ?? []) {
-    for (const snippet of enrichment.knowledge) {
-      if (byId.has(snippet.id)) continue;
-      byId.set(snippet.id, {
-        id: snippet.id,
-        source: snippet.source,
-        ...(snippet.title !== undefined ? { title: snippet.title } : {}),
-        ...(snippet.uri !== undefined ? { uri: snippet.uri } : {}),
-        ...(snippet.score !== undefined ? { score: snippet.score } : {}),
-      });
-    }
+  const enrichment = session.state.enrichments?.at(-1);
+  if (!enrichment) return [];
+  for (const snippet of enrichment.knowledge) {
+    if (byId.has(snippet.id)) continue;
+    byId.set(snippet.id, {
+      id: snippet.id,
+      source: snippet.source,
+      ...(snippet.title !== undefined ? { title: snippet.title } : {}),
+      ...(snippet.uri !== undefined ? { uri: snippet.uri } : {}),
+      ...(snippet.score !== undefined ? { score: snippet.score } : {}),
+    });
   }
   return [...byId.values()];
 }

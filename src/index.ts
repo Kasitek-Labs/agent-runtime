@@ -9,6 +9,8 @@ export {
   createHandoffTool,
   createKnowledgeSearchTool,
   createLocalAgentSessionPort,
+  createToolSearchTool,
+  searchToolCatalog,
   createRememberTool,
   createAskParentTool,
   createDelegateTool,
@@ -35,6 +37,7 @@ export {
   type RememberToolOptions,
   type SessionTaskToolOptions,
   type SessionToolSetOptions,
+  type ToolSearchOptions,
 } from "./core/index.js";
 export {
   assembleContext,

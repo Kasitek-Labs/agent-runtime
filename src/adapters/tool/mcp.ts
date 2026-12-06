@@ -1,6 +1,7 @@
 import {
   RetryableOperationError,
   TerminalRunError,
+  ToolExecutionError,
   type JsonObject,
   type JsonSchema,
   type JsonValue,
@@ -17,6 +18,29 @@ export interface McpToolDescriptor {
 export interface McpCallToolResult {
   content: JsonValue;
   isError?: boolean;
+  structuredContent?: JsonValue;
+}
+
+function mcpErrorText(content: JsonValue): string {
+  if (typeof content === "string") return content.trim() || "MCP tool returned an error";
+  if (Array.isArray(content)) {
+    const parts = content
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object" && "text" in item) {
+          return String((item as { text?: unknown }).text ?? "");
+        }
+        return JSON.stringify(item);
+      })
+      .filter((part) => part.trim().length > 0);
+    if (parts.length > 0) return parts.join("\n");
+  }
+  if (content && typeof content === "object") {
+    const record = content as Record<string, unknown>;
+    if (typeof record.message === "string") return record.message;
+    if (typeof record.error === "string") return record.error;
+  }
+  return "MCP tool returned an error";
 }
 
 export interface McpClientTransport {
@@ -119,10 +143,14 @@ class HttpMcpTransport implements McpClientTransport {
     const result = (await this.rpc("tools/call", { name, arguments: args }, signal)) as {
       content?: JsonValue;
       isError?: boolean;
+      structuredContent?: JsonValue;
     } | null;
     return {
       content: result?.content ?? null,
       isError: result?.isError,
+      ...(result?.structuredContent !== undefined
+        ? { structuredContent: result.structuredContent }
+        : {}),
     };
   }
 }
@@ -174,14 +202,17 @@ export class McpToolAdapter {
           execute: async (args, ctx) => {
             const res = await this.transport.callTool(desc.name, args, ctx.signal);
             if (res.isError) {
-              throw new RetryableOperationError(
-                typeof res.content === "string"
-                  ? res.content
-                  : `MCP tool "${desc.name}" returned an error`,
-                { content: res.content },
+              throw new ToolExecutionError(
+                `MCP tool "${desc.name}" failed: ${mcpErrorText(res.content)}`,
+                {
+                  content: res.content,
+                  ...(res.structuredContent !== undefined
+                    ? { structuredContent: res.structuredContent }
+                    : {}),
+                },
               );
             }
-            return res.content;
+            return res.structuredContent !== undefined ? res.structuredContent : res.content;
           },
         };
       });

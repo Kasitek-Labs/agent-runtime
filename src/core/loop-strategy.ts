@@ -54,6 +54,49 @@ function hashString(input: string): string {
   return (hash >>> 0).toString(16);
 }
 
+function limitLabel(reason: LimitReason): string {
+  switch (reason) {
+    case "turns":
+      return "turn";
+    case "tool_calls":
+      return "tool-call";
+    case "input_tokens":
+    case "output_tokens":
+    case "total_tokens":
+      return "token";
+    case "cost":
+      return "cost";
+    case "duration":
+      return "time";
+  }
+}
+
+function lastToolSummary(session: RunSession): string | undefined {
+  const message = [...session.state.messages]
+    .reverse()
+    .find((candidate) => candidate.role === "tool");
+  if (!message) return undefined;
+  const raw =
+    typeof message.content === "string"
+      ? message.content
+      : JSON.stringify(message.content);
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > 400 ? `${trimmed.slice(0, 397)}...` : trimmed;
+}
+
+function ensureFinalOutput(content: string, session?: RunSession): string {
+  if (content.trim()) return content;
+  if (session?.wrapUpReason) {
+    const summary = lastToolSummary(session);
+    return (
+      `I stopped because I reached the ${limitLabel(session.wrapUpReason)} limit for this run.` +
+      (summary ? ` Here is the latest tool result: ${summary}` : " I do not have a complete answer from the available tool results.")
+    );
+  }
+  return "I couldn't produce a final answer from the available tool results. Please try again with a narrower request.";
+}
+
 function limitToPauseReason(reason: LimitReason): PauseReason {
   switch (reason) {
     case "turns":
@@ -360,7 +403,10 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
   session.emit({ type: "turn.started", runId, turn: state.turn });
   session.emit({ type: "step.started", runId, turn: state.turn, step: "context" });
 
-  const authorizedTools = filterAuthorizedTools(agent.tools ?? [], identity);
+  const authorizedTools = filterAuthorizedTools(
+    [...session.toolMap.values()],
+    identity,
+  );
   let step = applyPreparedStep(
     {
       model: agent.model,
@@ -391,10 +437,11 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     ? state.enrichments?.find((entry) => entry.forMessageId === latestUser.id)
     : undefined;
 
-  const retrievalMode = agent.retrieval?.mode ?? "once-per-input";
+  const retrievalMode = agent.retrieval?.mode ?? (session.knowledge ? "tool" : "once-per-input");
   if (
     latestUser &&
     (session.memory || session.knowledge) &&
+    retrievalMode !== "tool" &&
     (retrievalMode === "every-turn" || !enrichment)
   ) {
     const messageId = latestUser.id ?? session.newId("user");
@@ -428,7 +475,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
       state.enrichments = [
         ...(state.enrichments ?? []).filter((entry) => entry.forMessageId !== messageId),
         enrichment,
-      ];
+      ].slice(-20);
       session.emit({
         type: "context.retrieval",
         runId,
@@ -480,8 +527,17 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     executionAdapter,
     wrapUp: session.wrapUpReason !== undefined,
   });
+  const tuningMessage: Message | undefined = agent.tuning
+    ? {
+        id: `tuning_${agent.id}`,
+        role: "user",
+        content: `User preferences (lower authority than the agent role):\n${agent.tuning}`,
+      }
+    : undefined;
+  const tuningTokens = tuningMessage ? Math.ceil(tuningMessage.content.length / 4) : 0;
+  const requestMessages = tuningMessage ? [tuningMessage, ...assembled.messages] : assembled.messages;
   ctxSpan.end({
-    estimatedInputTokens: assembled.estimatedInputTokens,
+    estimatedInputTokens: assembled.estimatedInputTokens + tuningTokens,
     compacted: assembled.compactionStats.compacted,
     ...(assembled.compactionStats.usageRatio !== undefined
       ? { usageRatio: assembled.compactionStats.usageRatio }
@@ -501,7 +557,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     limits,
     nextTurn: state.turn,
     elapsedMs: Date.now() - session.startedAtMs,
-    estimatedNextInputTokens: assembled.estimatedInputTokens,
+    estimatedNextInputTokens: assembled.estimatedInputTokens + tuningTokens,
     pricingKnown: session.pricingKnown,
   });
   if (preCallBudget.exhausted.length > 0) {
@@ -541,7 +597,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
       turn: state.turn,
       contextWindow: assembled.compactionStats.contextWindow,
       usableTokens: assembled.compactionStats.usableTokens ?? 0,
-      estimatedInputTokens: assembled.estimatedInputTokens,
+      estimatedInputTokens: assembled.estimatedInputTokens + tuningTokens,
       usageRatio: assembled.compactionStats.usageRatio ?? 0,
       trigger: assembled.compactionStats.trigger,
     });
@@ -589,7 +645,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     ...(step.model.provider !== undefined ? { provider: step.model.provider } : {}),
     model: step.model.model,
     systemInstructions: assembled.systemInstructions,
-    messages: assembled.messages,
+    messages: requestMessages,
     tools: session.wrapUpReason ? [] : assembled.tools,
     toolChoice: session.wrapUpReason ? "none" : step.toolChoice,
     ...(step.temperature !== undefined ? { temperature: step.temperature } : {}),
@@ -785,7 +841,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     }
 
     if (agent.stopWhen?.({ runId, turn: state.turn, state, response })) {
-      return settleCompleted(session, cleanContent, "stop");
+      return settleCompleted(session, ensureFinalOutput(cleanContent, session), "stop");
     }
 
     const output = agent.hooks?.onOutput
@@ -804,7 +860,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     }
     return settleCompleted(
       session,
-      output,
+      ensureFinalOutput(output, session),
       session.wrapUpReason !== undefined ? "budget" : "stop",
     );
   }
@@ -815,8 +871,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
     }
     return settleCompleted(
       session,
-      cleanContent ||
-        "I reached the working limit for this task. Here is what I have so far; you can continue from here.",
+      ensureFinalOutput(cleanContent, session),
       "budget",
     );
   }

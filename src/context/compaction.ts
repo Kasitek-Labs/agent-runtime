@@ -92,16 +92,16 @@ function defaultSummarizeMessages(
   }
   for (const msg of evicted) {
     if (msg.role === "user" || msg.role === "system") {
-      lines.push(`User: ${msg.content.slice(0, 300)}`);
+      lines.push(`User: ${msg.content.slice(0, 500)}`);
     } else if (msg.role === "summary") {
-      lines.push(`Summary: ${msg.content.slice(0, 300)}`);
+      lines.push(`Summary: ${msg.content.slice(0, 500)}`);
     } else if (msg.role === "assistant") {
       const tools = msg.toolCalls?.map((t) => t.name).join(", ");
-      const snippet = msg.content ? msg.content.slice(0, 300) : tools ? `called [${tools}]` : "";
+      const snippet = msg.content ? msg.content.slice(0, 500) : tools ? `called [${tools}]` : "";
       if (snippet) lines.push(`Assistant: ${snippet}`);
     } else if (msg.role === "tool") {
       const raw = typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content);
-      lines.push(`Tool(${msg.toolName}): ${raw.slice(0, 200)}`);
+      lines.push(`Tool(${msg.toolName}): ${raw.slice(0, 300)}`);
     }
   }
   const maxChars = Math.max(120, maxTokens * 4);
@@ -118,6 +118,12 @@ function pruneToolMessage(
   if (currentTokens <= maxToolTokens) return { message: msg, pruned: false };
   const raw = typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content);
   const keepChars = Math.max(64, maxToolTokens * 3);
+  const original =
+    msg.content !== null && typeof msg.content === "object" && !Array.isArray(msg.content)
+      ? (msg.content as { artifactRef?: unknown })
+      : undefined;
+  const artifactRef =
+    typeof original?.artifactRef === "string" ? original.artifactRef : undefined;
   return {
     message: {
       ...msg,
@@ -125,6 +131,7 @@ function pruneToolMessage(
         compacted: true,
         preview: raw.slice(0, keepChars),
         originalLength: raw.length,
+        ...(artifactRef ? { artifactRef } : {}),
       },
     },
     pruned: true,
