@@ -1,4 +1,4 @@
-# kasitek-agent-runtime
+# agent-runtime
 
 An open-source, embeddable, zero-dependency ESM TypeScript library for executing AI agents with explicit contracts, KV-cache-friendly context assembly, policy/budget enforcement, and pluggable local or replay/durable execution adapters.
 
@@ -8,7 +8,7 @@ An open-source, embeddable, zero-dependency ESM TypeScript library for executing
 
 - **Embeddable library:** Pure ESM TypeScript package (`"type": "module"`) — zero runtime dependencies, zero HTTP server, zero database client, and zero mandatory external engine dependency.
 - **Host- & backend-agnostic:** Runs in-process via `LocalExecutionAdapter`, supports deterministic crash-replay and approval suspend/resume tests via `ReplayTestAdapter`, and delegates external durability behind `ExecutionAdapter`.
-- **Server layer:** Multi-tenancy, agent registry, conversations, REST/SSE APIs, and worker hosting live in [`kasitek-agent-server`](../kasitek-agent-server).
+- **Server layer:** Multi-tenancy, agent registry, conversations, REST/SSE APIs, and worker hosting live in [`agent-server`](../agent-server).
 
 ## Package Entrypoints
 
