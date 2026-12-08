@@ -1,6 +1,5 @@
 {
   "name": "@kasitek/agent-runtime",
-  "private": true,
   "version": "0.1.0",
   "description": "Embeddable, zero-dependency ESM TypeScript runtime for executing AI agents with explicit contracts, policy/budget enforcement, and pluggable execution adapters.",
   "license": "Apache-2.0",
@@ -111,7 +110,7 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "^5.9.2",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   },
   "packageManager": "pnpm@10.30.1"
 }
