@@ -57,6 +57,46 @@ describe("v0.2 runtime features", () => {
     expect(model.calls[1]?.model).toBe("backup");
   });
 
+  it("executes DSML tool calls emitted as assistant content", async () => {
+    const zeroWidth = "\u200B";
+    const bar = "\uFF5C";
+    const content = [
+      `<${zeroWidth}${bar}DSML${bar}calls>`,
+      `<${zeroWidth}${bar}DSML${bar}invoke name="search_tools">`,
+      `<${zeroWidth}${bar}DSML${bar}parameter name="query" string="true">archive_item<${zeroWidth}/${bar}DSML${bar}parameter>`,
+      `<${zeroWidth}/${bar}DSML${bar}invoke>`,
+      `<${zeroWidth}/${bar}DSML${bar}calls>`,
+    ].join("\n");
+    let executions = 0;
+    const model = createScriptedModelAdapter([{ content }, { content: "done" }]);
+    const result = await createAgentRuntime({ model }).run(
+      agent({
+        tools: [
+          {
+            name: "search_tools",
+            description: "Search",
+            inputSchema: { type: "object", properties: { query: { type: "string" } } },
+            execute: async (args) => {
+              executions += 1;
+              return { loaded: [args.query] };
+            },
+          },
+        ],
+      }),
+      { prompt: "delete the test item" },
+    );
+
+    expect(result.status).toBe("Completed");
+    expect(executions).toBe(1);
+    expect(
+      model.calls[1]?.messages.some(
+        (message) =>
+          message.role === "tool" && JSON.stringify(message.content).includes("archive_item"),
+      ),
+    ).toBe(true);
+    expect(result.status === "Completed" ? result.output : undefined).toBe("done");
+  });
+
   it("does not re-execute an identical tool call in the same run", async () => {
     let executions = 0;
     const model = createScriptedModelAdapter([

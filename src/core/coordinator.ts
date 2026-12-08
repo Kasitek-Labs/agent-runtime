@@ -250,6 +250,11 @@ export function startAgentRun(params: ExecuteRunParams): RunHandle {
     signal: params.signal,
     onEvent: params.onEvent,
     resumeFromState: params.resumeFromState,
+    ...(params.input.compaction ? { seedCompaction: params.input.compaction } : {}),
+    ...(params.input.loadedTools ? { seedLoadedTools: params.input.loadedTools } : {}),
+    ...(params.input.approvalDecisions
+      ? { seedApprovalDecisions: params.input.approvalDecisions }
+      : {}),
     ...(params.input.threadId !== undefined ? { threadId: params.input.threadId } : {}),
     ...(params.source ? { source: params.source } : {}),
     ...(params.deps !== undefined ? { deps: params.deps } : {}),

@@ -28,6 +28,17 @@ const DESTRUCTIVE_PATTERN =
   /(?:^|_)(?:delete|remove|trash|archive|purge|cancel|stop|revoke|drop)(?:_|$)/i;
 const FINANCIAL_PATTERN = /(?:^|_)(?:payment|refund|transfer|charge|invoice|billing|price)(?:_|$)/i;
 const ADMIN_PATTERN = /(?:^|_)(?:admin|permission|role|tenant|secret|credential|key)(?:_|$)/i;
+const IRREVERSIBLE_PATTERN =
+  /(?:^|_)(?:permanently|forever|purge|empty_trash|hard_delete|wipe|unrecoverable)(?:_|$)/i;
+
+/**
+ * Irreversible tools need a human decision even when the policy mode would
+ * otherwise auto-allow everything. Sticky approvals cannot satisfy this:
+ * each permanent delete or purge gets its own one-off confirmation.
+ */
+export function isIrreversibleTool(tool: ToolDefinition): boolean {
+  return IRREVERSIBLE_PATTERN.test(tool.name);
+}
 
 /**
  * Built-in hard-deny rules. These match before any user policy rule and cannot
@@ -230,6 +241,17 @@ export function evaluateApproval(params: {
   }
 
   if (!policy) {
+    const irreversible = isIrreversibleTool(params.tool);
+    if (irreversible) {
+      return {
+        action: "ask",
+        risk,
+        reason:
+          "This tool performs an irreversible operation. It always requires a one-off human confirmation.",
+        autoReview: false,
+        irreversible: true,
+      };
+    }
     const required = fallbackRequiresApproval(params.tool, params.args, params.identity);
     return {
       action: required ? "ask" : "allow",
@@ -242,6 +264,7 @@ export function evaluateApproval(params: {
   const matched = (policy.rules ?? []).filter((rule) =>
     ruleMatches(rule, { tool: params.tool, source, risk }),
   );
+  const irreversible = isIrreversibleTool(params.tool);
   const deny = matched.find((rule) => rule.action === "deny");
   if (deny) {
     return {
@@ -260,6 +283,17 @@ export function evaluateApproval(params: {
       reason: ask.reason ?? `Tool requires approval by policy rule "${ask.id}".`,
       matchedRuleId: ask.id,
       autoReview: false,
+      ...(irreversible ? { irreversible: true } : {}),
+    };
+  }
+  if (irreversible) {
+    return {
+      action: "ask",
+      risk,
+      reason:
+        "This tool performs an irreversible operation. It always requires a one-off human confirmation, even in full-access mode.",
+      autoReview: false,
+      irreversible: true,
     };
   }
   const allow = matched.find((rule) => rule.action === "allow");
@@ -289,7 +323,7 @@ export function evaluateApproval(params: {
 }
 
 export function approvalScopesFor(tool: ToolDefinition): readonly ApprovalScope[] {
-  const scopes: ApprovalScope[] = ["once", "conversation", "agent"];
+  const scopes: ApprovalScope[] = ["once", "session", "agent"];
   if (tool.connectionId) scopes.push("connection");
   scopes.push("tool");
   if (tool.target) scopes.push("target");
@@ -302,8 +336,8 @@ export function approvalScopeKey(request: ToolApprovalRequest, scope: ApprovalSc
   switch (scope) {
     case "once":
       return `once:${request.id}`;
-    case "conversation":
-      return `conversation:${request.conversationId ?? request.runId}:${request.source}:${request.toolName}:${target}`;
+    case "session":
+      return `session:${request.sessionId ?? request.runId}:${request.source}:${request.toolName}:${target}`;
     case "agent":
       return `agent:${request.agentId ?? request.runId}:${request.source}:${request.toolName}:${target}`;
     case "connection":

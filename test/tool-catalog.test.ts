@@ -175,6 +175,48 @@ describe("tool catalog", () => {
     expect(loaded).toHaveLength(1);
   });
 
+  it("evicts the least recently used catalog tool when the cap is reached", async () => {
+    let trashExecutions = 0;
+    const catalog = [
+      tool("mcp_stash__get_item", "Get a saved item"),
+      tool("mcp_stash__list_items", "List saved items"),
+      tool("mcp_stash__trash_item", "Move a saved item to trash", async () => {
+        trashExecutions += 1;
+        return { trashed: true };
+      }),
+    ];
+    const search = (callId: string, query: string) => ({
+      toolCalls: [{ callId, name: "search_tools", arguments: { query, limit: 1 } }],
+    });
+    const model = createScriptedModelAdapter([
+      search("s1", "mcp_stash__get_item"),
+      search("s2", "mcp_stash__list_items"),
+      search("s3", "mcp_stash__trash_item"),
+      { toolCalls: [{ callId: "t1", name: "mcp_stash__trash_item", arguments: {} }] },
+      { content: "done" },
+    ]);
+
+    const result = await createAgentRuntime({ model }).run(
+      agent({
+        toolCatalog: catalog,
+        limits: { maxLoadedTools: 2 },
+      }),
+      { prompt: "delete the test item" },
+    );
+
+    expect(result.status).toBe("Completed");
+    expect(trashExecutions).toBe(1);
+    const toolsAfterEviction = model.calls[3]?.tools.map((entry) => entry.name) ?? [];
+    expect(toolsAfterEviction).toContain("mcp_stash__list_items");
+    expect(toolsAfterEviction).toContain("mcp_stash__trash_item");
+    expect(toolsAfterEviction).not.toContain("mcp_stash__get_item");
+    const loadedTools = result.status === "Completed" ? result.state.loadedTools : [];
+    expect(loadedTools).toEqual(
+      expect.arrayContaining(["mcp_stash__list_items", "mcp_stash__trash_item"]),
+    );
+    expect(loadedTools).not.toContain("mcp_stash__get_item");
+  });
+
   it("keeps a 200-tool catalog out of the initial model request", async () => {
     const catalog = Array.from({ length: 200 }, (_, index) =>
       tool(`mcp_server__tool_${index}`, `Tool ${index}`),

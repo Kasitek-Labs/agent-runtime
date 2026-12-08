@@ -9,6 +9,7 @@ import {
   type ModelResponse,
   type ToolCallRequest,
 } from "../../contracts/index.js";
+import { parseDsmlToolCalls } from "../../contracts/dsml.js";
 import { consumeSseDataLines } from "./sse.js";
 
 export interface OpenAICompatibleFetchOptions {
@@ -281,15 +282,19 @@ export class OpenAICompatibleFetchAdapter implements ModelProviderPort {
       if (data.error) throwWireError(data.error);
       const choice = data.choices?.[0];
       const msg = choice?.message;
-      const toolCalls: ToolCallRequest[] = (msg?.tool_calls ?? []).map((tc, idx) => ({
-        callId: tc.id || `call_${idx}`,
-        name: tc.function?.name ?? "",
-        arguments: parseToolArguments(tc.function?.arguments),
-      }));
+      const parsedContent = parseDsmlToolCalls(msg?.content ?? "");
+      const toolCalls: ToolCallRequest[] = [
+        ...(msg?.tool_calls ?? []).map((tc, idx) => ({
+          callId: tc.id || `call_${idx}`,
+          name: tc.function?.name ?? "",
+          arguments: parseToolArguments(tc.function?.arguments),
+        })),
+        ...parsedContent.toolCalls,
+      ];
       const inputTokens = data.usage?.prompt_tokens ?? 0;
       const outputTokens = data.usage?.completion_tokens ?? 0;
       return {
-        content: msg?.content ?? "",
+        content: parsedContent.content,
         toolCalls,
         finishReason: normalizeFinishReason(choice?.finish_reason, toolCalls.length > 0),
         usage: {
@@ -354,18 +359,22 @@ export class OpenAICompatibleFetchAdapter implements ModelProviderPort {
       }
     });
 
-    const toolCalls: ToolCallRequest[] = [...toolAcc.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([, entry]) => ({
-        callId: entry.id,
-        name: entry.name,
-        arguments: parseToolArguments(entry.args),
-      }));
+    const parsedContent = parseDsmlToolCalls(content);
+    const toolCalls: ToolCallRequest[] = [
+      ...[...toolAcc.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, entry]) => ({
+          callId: entry.id,
+          name: entry.name,
+          arguments: parseToolArguments(entry.args),
+        })),
+      ...parsedContent.toolCalls,
+    ];
     const inputTokens = usage?.prompt_tokens ?? 0;
     const outputTokens = usage?.completion_tokens ?? 0;
 
     return {
-      content,
+      content: parsedContent.content,
       toolCalls,
       finishReason: normalizeFinishReason(finishReasonRaw, toolCalls.length > 0),
       usage: {

@@ -281,7 +281,7 @@ async function buildApprovalRequest(
     id: approvalOpId,
     runId,
     agentId: session.agent.id,
-    ...(state.threadId ? { conversationId: state.threadId } : {}),
+    ...(state.threadId ? { sessionId: state.threadId } : {}),
     callId: toolCall.callId,
     toolName: toolCall.name,
     ...(tool.displayName ? { displayName: tool.displayName } : {}),
@@ -294,7 +294,7 @@ async function buildApprovalRequest(
     reason: evaluation.reason,
     ...(evaluation.matchedRuleId ? { matchedRuleId: evaluation.matchedRuleId } : {}),
     policyMode: session.agent.approvalPolicy?.mode ?? "custom",
-    scopes: approvalScopesFor(tool),
+    scopes: evaluation.irreversible ? ["once"] : approvalScopesFor(tool),
     turn: state.turn,
     actionIndex,
     createdAtMs,
@@ -314,7 +314,7 @@ function pendingFromRequest(
     opId: request.id,
     requestId: request.id,
     agentId: request.agentId,
-    conversationId: request.conversationId,
+    sessionId: request.sessionId,
     callId: request.callId,
     toolName: request.toolName,
     displayName: request.displayName,
@@ -359,6 +359,8 @@ async function resolveWithoutUser(
   request: ToolApprovalRequest,
   evaluation: ApprovalEvaluation,
 ): Promise<ApprovalDecision | undefined> {
+  if (evaluation.irreversible) return undefined;
+
   const sticky = await findStickyDecision(session, request);
   if (sticky) return adapterDecision(sticky);
 
@@ -1216,7 +1218,7 @@ export async function resumePendingApproval(
       id: pending.requestId ?? pending.opId,
       runId,
       ...(pending.agentId ? { agentId: pending.agentId } : {}),
-      ...(pending.conversationId ? { conversationId: pending.conversationId } : {}),
+      ...(pending.sessionId ? { sessionId: pending.sessionId } : {}),
       callId: pending.callId,
       toolName: pending.toolName,
       ...(pending.displayName ? { displayName: pending.displayName } : {}),

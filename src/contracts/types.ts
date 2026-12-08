@@ -1,27 +1,6 @@
-export type JsonPrimitive = string | number | boolean | null;
-export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
-export type JsonObject = { [key: string]: JsonValue };
-
-export interface JsonSchema {
-  type?: "object" | "array" | "string" | "number" | "integer" | "boolean" | "null";
-  description?: string;
-  properties?: Record<string, JsonSchema>;
-  required?: readonly string[];
-  additionalProperties?: boolean;
-  items?: JsonSchema;
-  enum?: readonly JsonPrimitive[];
-  minLength?: number;
-  maxLength?: number;
-  minimum?: number;
-  maximum?: number;
-  oneOf?: readonly JsonSchema[];
-  anyOf?: readonly JsonSchema[];
-  allOf?: readonly JsonSchema[];
-  $ref?: string;
-  $defs?: Record<string, JsonSchema>;
-  pattern?: string;
-  format?: string;
-}
+import type { ToolApprovalDecision } from "./approvals.js";
+import type { JsonObject, JsonPrimitive, JsonSchema, JsonValue } from "./json.js";
+export type { JsonObject, JsonPrimitive, JsonSchema, JsonValue };
 
 export interface RunIdentity {
   tenantId?: string;
@@ -110,12 +89,20 @@ export interface ContextPolicy {
   overrideTokens?: number;
   compactAtRatio?: number; // default 0.80 of usable
   backgroundAtRatio?: number; // default 0.65 of usable
+  /** Cheap maintenance starts here. Default 0.50 of usable. */
+  maintenanceAtRatio?: number;
   hardCapRatio?: number; // default 0.95 of usable
   postCompactTargetRatio?: number; // default 0.55 of usable
   reserveOutputTokens?: number | "auto";
-  costWindowCap?: number;
+  /**
+   * Optional cost/latency ceiling as a share of the real model window.
+   * Default 1.0 (no cap). 0.4 means a 1M model is treated as 400k.
+   */
+  costWindowRatio?: number;
   maxToolResultTokens?: number;
   keepRecentTurns?: number;
+  /** Prefer a token budget for the raw recent tail. */
+  keepRecentTokens?: number;
   summaryMaxTokens?: number;
   toolOutputMaxTokens?: number;
   summarizer?: (
@@ -242,6 +229,12 @@ export interface CompactionRecord {
   tokens: number;
   strategy: "deterministic" | "custom";
   createdAtTurn: number;
+  /**
+   * Safety-relevant format version. Version 2 summaries are framed as
+   * completed history and never end with an unbalanced user request. The
+   * server must not replay unversioned legacy summaries.
+   */
+  summaryVersion?: number;
 }
 
 export interface RedactionConfig {
@@ -336,6 +329,9 @@ export interface RunInput {
   threadId?: string;
   prompt?: string;
   messages?: readonly Message[];
+  compaction?: CompactionRecord;
+  loadedTools?: readonly string[];
+  approvalDecisions?: Readonly<Record<string, ToolApprovalDecision>>;
   metadata?: JsonObject;
 }
 

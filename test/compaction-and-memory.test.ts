@@ -56,11 +56,19 @@ describe("Context compaction, MemoryPort, and KnowledgePort", () => {
     expect(prepared.compactionStats.tokensAfter).toBeLessThan(prepared.compactionStats.tokensBefore);
     expect(prepared.tools.map((t) => t.name)).toEqual(["alpha", "zeta"]);
     expect(prepared.messages[0]?.role).toBe("summary");
-    expect(String(prepared.messages[0]?.content)).toContain("[Compacted earlier context]");
+    expect(String(prepared.messages[0]?.content)).toContain("[Completed earlier conversation");
     expect(prepared.messages[prepared.messages.length - 1]).toMatchObject({
       role: "user",
       content: "Latest question: what next?",
     });
+    // The first user turn is summarized, not pinned as a live user request.
+    expect(
+      prepared.messages.some(
+        (message) =>
+          message.role === "user" &&
+          String(message.content).includes("Turn 1 prompt about quarterly revenue."),
+      ),
+    ).toBe(false);
 
     // Verify no orphaned tool messages exist
     const toolMsgs = prepared.messages.filter((m) => m.role === "tool");
@@ -141,5 +149,125 @@ describe("Context compaction, MemoryPort, and KnowledgePort", () => {
     // Final output persisted to MemoryPort
     const stored = memory.all();
     expect(stored.some((e) => e.key === "final_output" && e.content === "Gluten-free menu platter confirmed.")).toBe(true);
+  });
+
+  it("reuses a seeded CompactionRecord even when only post-boundary messages are provided", async () => {
+    let summarizerCalls = 0;
+    const prepared = await buildContextWithCompaction({
+      runId: "cmp-seeded",
+      identity: { principalId: "u1", grants: [] },
+      instructions: "System rules",
+      messages: [
+        { id: "msg_post_1", role: "user", content: "Follow-up after compaction" },
+      ],
+      authorizedTools: [],
+      limits: { contextMaxTokens: 500 },
+      compaction: {
+        enabled: true,
+        summarizer: () => {
+          summarizerCalls += 1;
+          return "should not re-summarize";
+        },
+      },
+      compactionRecord: {
+        summary: "Earlier user created project d70b1ed1 on Stash.",
+        fromMessageId: "msg_1",
+        toMessageId: "msg_4",
+        sourceHash: "abc123",
+        tokens: 12,
+        strategy: "deterministic",
+        createdAtTurn: 1,
+      },
+    });
+
+    expect(summarizerCalls).toBe(0);
+    expect(prepared.messages[0]).toMatchObject({ role: "summary" });
+    expect(String(prepared.messages[0]?.content)).toContain(
+      "Earlier user created project d70b1ed1 on Stash.",
+    );
+    expect(String(prepared.messages[0]?.content)).toContain("[Completed earlier conversation");
+    expect(prepared.messages[1]).toMatchObject({
+      id: "msg_post_1",
+      role: "user",
+      content: "Follow-up after compaction",
+    });
+  });
+
+  it("seeds compaction, catalog loadedTools, and session-scoped approvalDecisions onto a new run", async () => {
+    let catalogCalls = 0;
+    const catalogTool: ToolDefinition = {
+      name: "stash_add_item",
+      description: "Add item to stash project",
+      source: "mcp",
+      risk: "write",
+      inputSchema: {
+        type: "object",
+        properties: { projectId: { type: "string" } },
+      },
+      execute: async (args) => {
+        catalogCalls += 1;
+        return { addedTo: args.projectId };
+      },
+    };
+
+    const model = createScriptedModelAdapter([
+      {
+        toolCalls: [
+          { callId: "c1", name: "stash_add_item", arguments: { projectId: "d70b1ed1" } },
+        ],
+      },
+      { content: "Added test item to d70b1ed1." },
+    ]);
+
+    const runtime = createAgentRuntime({
+      model,
+      defaultIdentity: { principalId: "u1", grants: [] },
+    });
+
+    const outcome = await runtime.run(
+      {
+        id: "lina",
+        instructions: "Helpful assistant",
+        model: { model: "scripted" },
+        toolCatalog: [catalogTool],
+        approvalPolicy: { mode: "ask" },
+      },
+      {
+        threadId: "sess-42",
+        prompt: "Add a test item to that project",
+        compaction: {
+          summary: "Created Stash project d70b1ed1.",
+          fromMessageId: "m1",
+          toMessageId: "m2",
+          sourceHash: "h1",
+          tokens: 10,
+          strategy: "deterministic",
+          createdAtTurn: 1,
+        },
+        loadedTools: ["stash_add_item"],
+        approvalDecisions: {
+          "session:sess-42:mcp:stash_add_item:*": {
+            requestId: "req-prev",
+            approved: true,
+            scope: "session",
+            decidedAtMs: 1000,
+          },
+        },
+      },
+    );
+
+    expect(outcome.status).toBe("Completed");
+    if (outcome.status === "Completed") {
+      expect(outcome.output).toBe("Added test item to d70b1ed1.");
+    }
+    expect(catalogCalls).toBe(1);
+    expect(model.calls[0]?.messages[0]).toMatchObject({ role: "summary" });
+    expect(String(model.calls[0]?.messages[0]?.content)).toContain(
+      "Created Stash project d70b1ed1.",
+    );
+    expect(String(model.calls[0]?.messages[0]?.content)).toContain(
+      "[Completed earlier conversation",
+    );
+    expect(model.calls[0]?.tools?.map((t) => t.name)).toContain("stash_add_item");
   });
 });

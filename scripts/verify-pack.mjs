@@ -43,7 +43,7 @@ try {
     import { createMultiProviderModelAdapter } from "kasitek-agent-runtime/adapters/providers";
     import { createInMemoryMemoryAdapter, createInMemoryKnowledgeAdapter } from "kasitek-agent-runtime/adapters/memory";
     import { createMcpToolAdapter } from "kasitek-agent-runtime/adapters/mcp";
-    import { FileAgentSessionStore, FileConversationStore } from "kasitek-agent-runtime/adapters/session-file";
+    import { FileAgentSessionStore, FileSessionRouteStore } from "kasitek-agent-runtime/adapters/session-file";
 
     if (typeof root.createAgentRuntime !== "function") throw new Error("Missing root.createAgentRuntime");
     if (typeof root.createDelegationTool !== "function") throw new Error("Missing root.createDelegationTool");
@@ -58,7 +58,7 @@ try {
     if (typeof createInMemoryKnowledgeAdapter !== "function") throw new Error("Missing knowledge adapter");
     if (typeof createMcpToolAdapter !== "function") throw new Error("Missing mcp adapter");
     if (typeof FileAgentSessionStore !== "function") throw new Error("Missing file session store");
-    if (typeof FileConversationStore !== "function") throw new Error("Missing file conversation store");
+    if (typeof FileSessionRouteStore !== "function") throw new Error("Missing file session route store");
 
     const model = createScriptedModelAdapter([
       { toolCalls: [{ callId: "c1", name: "lookup_menu", arguments: { partySize: 8 } }] },

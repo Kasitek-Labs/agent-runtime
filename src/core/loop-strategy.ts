@@ -29,6 +29,7 @@ import {
   resolveSafetyLimits,
   validateJsonSchema,
 } from "../policy/index.js";
+import { parseDsmlToolCalls } from "../contracts/dsml.js";
 import { runActionBatch } from "./action-executor.js";
 import { buildModelOpId, buildRetrievalOpId } from "./op-id.js";
 import {
@@ -546,6 +547,7 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
   compactionSpan.end({
     trigger: assembled.compactionStats.trigger,
     compacted: assembled.compactionStats.compacted,
+    maintained: assembled.compactionStats.maintained,
     tokensBefore: assembled.compactionStats.tokensBefore,
     tokensAfter: assembled.compactionStats.tokensAfter,
     summary: assembled.compactionStats.summary,
@@ -576,7 +578,21 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
   if (assembled.compaction) {
     state.compaction = assembled.compaction;
   }
-  if (assembled.compactionStats.compacted) {
+  if (assembled.compactionStats.maintained) {
+    session.emit({
+      type: "context.maintained",
+      runId,
+      turn: state.turn,
+      prunedToolOutputs: assembled.compactionStats.maintenancePrunedToolOutputs,
+      tokensBefore: assembled.compactionStats.maintenanceTokensBefore ?? 0,
+      tokensAfter: assembled.compactionStats.maintenanceTokensAfter ?? 0,
+    });
+  }
+  if (
+    assembled.compactionStats.droppedTurns > 0 ||
+    assembled.compactionStats.summary ||
+    assembled.compactionStats.truncated
+  ) {
     session.emit({
       type: "context.compacted",
       runId,
@@ -586,6 +602,9 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
       tokensBefore: assembled.compactionStats.tokensBefore,
       tokensAfter: assembled.compactionStats.tokensAfter,
       summary: assembled.compactionStats.summary,
+      ...(assembled.compactionStats.strategy
+        ? { strategy: assembled.compactionStats.strategy }
+        : {}),
       truncated: assembled.compactionStats.truncated,
     });
   }
@@ -596,6 +615,15 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
       runId,
       turn: state.turn,
       contextWindow: assembled.compactionStats.contextWindow,
+      ...(assembled.compactionStats.effectiveContextWindow !== undefined
+        ? { effectiveContextWindow: assembled.compactionStats.effectiveContextWindow }
+        : {}),
+      ...(assembled.policy.costWindowRatio !== undefined
+        ? { costWindowRatio: assembled.policy.costWindowRatio }
+        : {}),
+      ...(assembled.compactionStats.windowSource
+        ? { windowSource: assembled.compactionStats.windowSource }
+        : {}),
       usableTokens: assembled.compactionStats.usableTokens ?? 0,
       estimatedInputTokens: assembled.estimatedInputTokens + tuningTokens,
       usageRatio: assembled.compactionStats.usageRatio ?? 0,
@@ -740,6 +768,21 @@ export async function runLoopIteration(session: RunSession): Promise<RunOutcome 
         identity,
         state,
       });
+    }
+    // Compatibility for providers that return tool calls as DSML text in the
+    // content field instead of structured tool_calls.
+    const dsml = parseDsmlToolCalls(response.content);
+    if (dsml.toolCalls.length > 0 || dsml.content !== response.content) {
+      response = {
+        ...response,
+        content: dsml.content,
+        ...(dsml.toolCalls.length > 0
+          ? {
+              toolCalls: [...response.toolCalls, ...dsml.toolCalls],
+              finishReason: "tool_calls" as const,
+            }
+          : {}),
+      };
     }
     modelSpan.end({ finishReason: response.finishReason, totalTokens: response.usage.totalTokens });
   } catch (err) {

@@ -89,6 +89,44 @@ describe("OpenAICompatibleFetchAdapter", () => {
     expect(res.usage.totalTokens).toBe(15);
   });
 
+  it("extracts DSML tool calls returned as assistant content", async () => {
+    const zeroWidth = "\u200B";
+    const bar = "\uFF5C";
+    const content = [
+      `<${zeroWidth}${bar}DSML${bar}calls>`,
+      `<${zeroWidth}${bar}DSML${bar}invoke name="search_tools">`,
+      `<${zeroWidth}${bar}DSML${bar}parameter name="query" string="true">archive_item<${zeroWidth}/${bar}DSML${bar}parameter>`,
+      `<${zeroWidth}/${bar}DSML${bar}invoke>`,
+      `<${zeroWidth}/${bar}DSML${bar}calls>`,
+    ].join("\n");
+    const adapter = new OpenAICompatibleFetchAdapter({
+      apiKey: "sk-test",
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+
+    const res = await adapter.generate({
+      model: "nemotron-test",
+      systemInstructions: "sys",
+      messages: [{ role: "user", content: "delete the test item" }],
+      tools: [],
+    });
+
+    expect(res.content).toBe("");
+    expect(res.finishReason).toBe("tool_calls");
+    expect(res.toolCalls).toHaveLength(1);
+    expect(res.toolCalls[0]).toMatchObject({
+      name: "search_tools",
+      arguments: { query: "archive_item" },
+    });
+  });
+
   it("maps 429/5xx to RetryableOperationError and 401 to TerminalRunError", async () => {
     const retryAdapter = new OpenAICompatibleFetchAdapter({
       apiKey: "sk-test",

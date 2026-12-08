@@ -8,7 +8,7 @@ export * from "./loop-strategy.js";
 export * from "./delegation.js";
 export * from "./session-manager.js";
 export * from "./session-tools.js";
-export * from "./conversation.js";
+export * from "./session-router.js";
 export * from "./handoff-context.js";
 export * from "./session-tree.js";
 export * from "./tool-search.js";

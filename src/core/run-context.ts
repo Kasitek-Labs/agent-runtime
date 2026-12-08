@@ -227,6 +227,9 @@ export function createRunSession(params: {
   signal?: AbortSignal;
   onEvent?: (event: RunEvent) => void;
   resumeFromState?: RunState;
+  seedCompaction?: RunState["compaction"];
+  seedLoadedTools?: readonly string[];
+  seedApprovalDecisions?: RunState["approvalDecisions"];
   threadId?: string;
   deps?: unknown;
   askParent?: (question: string) => Promise<string>;
@@ -243,6 +246,16 @@ export function createRunSession(params: {
       });
   if (params.resumeFromState) {
     assertAgentCompatible(state, params.agent);
+  } else {
+    if (params.seedCompaction) {
+      state.compaction = structuredClone(params.seedCompaction);
+    }
+    if (params.seedLoadedTools && params.seedLoadedTools.length > 0) {
+      state.loadedTools = [...new Set(params.seedLoadedTools)];
+    }
+    if (params.seedApprovalDecisions) {
+      state.approvalDecisions = structuredClone(params.seedApprovalDecisions);
+    }
   }
   const runAbortController = createLinkedRunController(params.signal);
   const redactor = createSecretRedactor(params.agent.redaction);
@@ -294,24 +307,42 @@ export function createRunSession(params: {
       params.onEvent?.(event);
     },
     registerTools(tools: readonly ToolDefinition[]): readonly string[] {
-      const maxLoadedTools = session.agent.limits?.maxLoadedTools ?? 20;
+      const maxLoadedTools = Math.max(1, session.agent.limits?.maxLoadedTools ?? 20);
       const loaded: string[] = [];
+      const evicted: string[] = [];
+      const batch = new Set(tools.map((tool) => tool.name));
       for (const tool of tools) {
         if (session.toolMap.has(tool.name)) {
+          // Refresh insertion order so the least recently used dynamic tool is
+          // evicted first when the session reaches its tool limit.
+          if (session.dynamicTools.has(tool.name)) {
+            session.dynamicTools.delete(tool.name);
+            session.dynamicTools.add(tool.name);
+          }
           loaded.push(tool.name);
           continue;
         }
-        if (session.dynamicTools.size >= maxLoadedTools) break;
         if (!authorizeTool(tool, session.identity).authorized) continue;
         assertToolDefinition(tool);
+        while (session.dynamicTools.size >= maxLoadedTools) {
+          const victim = [...session.dynamicTools].find((name) => !batch.has(name));
+          if (!victim) break;
+          session.dynamicTools.delete(victim);
+          session.toolMap.delete(victim);
+          evicted.push(victim);
+        }
+        if (session.dynamicTools.size >= maxLoadedTools) continue;
         session.toolMap.set(tool.name, tool);
         session.dynamicTools.add(tool.name);
         loaded.push(tool.name);
       }
-      if (loaded.length > 0) {
+      if (loaded.length > 0 || evicted.length > 0) {
         const names = new Set(session.state.loadedTools ?? []);
+        for (const name of evicted) names.delete(name);
         for (const name of loaded) names.add(name);
         session.state.loadedTools = [...names];
+      }
+      if (loaded.length > 0) {
         session.emit({
           type: "tool.loaded",
           runId: session.runId,
@@ -394,7 +425,7 @@ export function createRunSession(params: {
       turn: 0,
       tools: params.agent.toolCatalog.map((tool) => tool.name),
     });
-    const previouslyLoaded = params.resumeFromState?.loadedTools ?? [];
+    const previouslyLoaded = params.resumeFromState?.loadedTools ?? state.loadedTools ?? [];
     if (previouslyLoaded.length > 0) {
       const byName = new Map(params.agent.toolCatalog.map((tool) => [tool.name, tool]));
       const tools = previouslyLoaded
