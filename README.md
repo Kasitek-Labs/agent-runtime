@@ -169,6 +169,8 @@ Knowledge and memory are first-class tools (`createKnowledgeSearchTool`, `create
 - [Architecture decisions](docs/decisions/README.md)
 - [Contributing](CONTRIBUTING.md)
 
+- [Security policy](SECURITY.md)
+
 ## Related repositories
 
 - [`agent-server`](https://github.com/iamenochchirima/agent-server) — API/worker control plane that embeds this runtime.
