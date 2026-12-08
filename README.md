@@ -1,64 +1,176 @@
 # agent-runtime
 
-An open-source, embeddable, zero-dependency ESM TypeScript library for executing AI agents with explicit contracts, KV-cache-friendly context assembly, policy/budget enforcement, and pluggable local or replay/durable execution adapters.
+**The agent loop, without the platform.**
 
-> Status: **unreleased**. The package stays at `0.0.0` and `private` until the first end-to-end release. Internal phase labels are not public versions. Targets Node.js `>=24` and Bun using standard Web APIs in core (`fetch`, `AbortSignal`, `crypto`, `AsyncIterable`).
+`agent-runtime` is an embeddable TypeScript core for running an agent turn: assemble context, call a model, execute tools, enforce policy and budgets, emit events, and stop at a resumable boundary. It has zero runtime dependencies and no server, database, or queue of its own.
 
-## Scope & Boundaries
+```ts
+import { createAgentRuntime } from "agent-runtime";
+```
 
-- **Embeddable library:** Pure ESM TypeScript package (`"type": "module"`) — zero runtime dependencies, zero HTTP server, zero database client, and zero mandatory external engine dependency.
-- **Host- & backend-agnostic:** Runs in-process via `LocalExecutionAdapter`, supports deterministic crash-replay and approval suspend/resume tests via `ReplayTestAdapter`, and delegates external durability behind `ExecutionAdapter`.
-- **Server layer:** Multi-tenancy, agent registry, conversations, REST/SSE APIs, and worker hosting live in [`agent-server`](../agent-server).
+- Runs in-process on Node.js 24+ and Bun.
+- Keeps the agent loop independent of any provider, transport, or database.
+- Makes every model and tool call a replayable step.
+- Lets the host choose local, replay, or durable execution.
 
-## Related repositories
+## Where it fits
 
-- [`agent-server`](https://github.com/iamenochchirima/agent-server) — API/worker server that embeds this runtime.
-- [`execution-engine`](https://github.com/iamenochchirima/execution-engine) — durable execution backend for engine mode.
-- [`evals`](https://github.com/iamenochchirima/evals) — standalone evaluation harness for agents.
+`agent-runtime` is the engine inside a host. [`agent-server`](https://github.com/iamenochchirima/agent-server) is the control plane; [`execution-engine`](https://github.com/iamenochchirima/execution-engine) is the durable backend used in engine mode.
 
-## Package Entrypoints
+```mermaid
+flowchart TB
+  subgraph Clients["Clients"]
+    UI["Operator UI"]
+    SDK["API clients / SDKs"]
+    EV["evals"]
+  end
 
-- `agent-runtime` — `createAgentRuntime`, `runAgent`, `streamAgent`, and core contracts
-- `agent-runtime/contracts` — `RunState`, `RunEvent`, `ModelProviderPort`, `ToolPort`, `ExecutionAdapter`, and typed error classes
-- `agent-runtime/adapters/local` — `createLocalExecutionAdapter`
-- `agent-runtime/adapters/replay` — `createReplayTestAdapter`
-- `agent-runtime/adapters/scripted-model` — `createScriptedModelAdapter`
-- `agent-runtime/adapters/openai-fetch` — `createOpenAICompatibleFetchAdapter`
-- `agent-runtime/adapters/openai-responses-fetch` — `createOpenAIResponsesFetchAdapter`
-- `agent-runtime/adapters/anthropic-fetch` — `createAnthropicFetchAdapter`
-- `agent-runtime/adapters/google-fetch` — `createGoogleGeminiFetchAdapter`
-- `agent-runtime/adapters/providers` — `createMultiProviderModelAdapter` (25+ presets + custom provider router)
-- `agent-runtime/adapters/memory` — `createInMemoryMemoryAdapter`, `createInMemoryKnowledgeAdapter`
-- `agent-runtime/adapters/mcp` — `createMcpToolAdapter`
-- `createKnowledgeSearchTool` / `createRememberTool` — first-class agentic RAG and explicit memory tools
-- `resolveContextPolicy` — model-derived context budget and compaction thresholds
-- `agent-runtime/adapters/telemetry` — `createOpenTelemetrySink` for host-supplied OTel tracers
+  subgraph Server["agent-server"]
+    API["REST + SSE API"]
+    STATE["agents · sessions · runs"]
+    OUTBOX["outbox / dispatcher"]
+    WORKER["workers"]
+  end
 
-## Context and budget defaults
+  subgraph Runtime["agent-runtime"]
+    LOOP["agent loop"]
+    CTX["context · policy · budgets"]
+    PORTS["model · tool · MCP adapters"]
+  end
 
-- Context window comes from model capabilities; the host can override it.
-- Compaction is always on when a window is known.
-- Background compaction at **65%** of usable context; synchronous compaction at **80%**; hard cap at **95%**; post-compaction target at **55%**.
-- Output reserve is `max(model.maxOutputTokens, 10% of window, 4096)`, capped below the window.
-- Tool results are capped at `min(12K tokens, 10% of usable context)`.
-- Safety defaults: `maxTurns=50`, `maxToolCalls=200`, `maxDurationMs=30m`.
-- Soft limits wrap up or return a control-plane `Paused` outcome; they do not surface as `BUDGET_EXCEEDED`.
+  ENGINE["execution-engine<br/>leases · steps · journal"]
+  MODELS["model providers"]
+  TOOLS["tools · MCP · knowledge"]
 
-## Commands
+  UI --> API
+  SDK --> API
+  EV -->|run + grade| API
+  API --> STATE --> OUTBOX
+  OUTBOX -->|inline / queue| WORKER
+  OUTBOX -->|engine mode| ENGINE
+  ENGINE -->|lease| WORKER
+  WORKER --> LOOP --> CTX --> PORTS
+  PORTS --> MODELS
+  PORTS --> TOOLS
+
+  classDef current fill:#fff3cd,stroke:#b8860b,stroke-width:2px
+  class LOOP,CTX,PORTS current
+```
+
+## The loop
+
+```mermaid
+flowchart LR
+  INPUT["input + definition"] --> CONTEXT["assemble context"]
+  CONTEXT --> MODEL["model call"]
+  MODEL -->|final answer| OUTCOME["outcome"]
+  MODEL -->|tool calls| POLICY["validate + approve"]
+  POLICY --> TOOL["execute tool"]
+  TOOL --> CONTEXT
+```
+
+Every pass through the loop is explicit. Context is budgeted. Tool calls are validated and authorized. Events are typed. A run ends as `Completed`, `Failed`, `Cancelled`, `Waiting`, or `Paused` — never as an ambiguous “still thinking”.
+
+## Execution adapters
+
+The loop does not know where durability comes from. That is an adapter decision.
+
+| Adapter | Use it for |
+|---|---|
+| `createLocalExecutionAdapter()` | In-process runs, local development, simple workers |
+| `createReplayTestAdapter()` | Deterministic crash-replay and approval tests |
+| Durable adapter from [`execution-engine`](https://github.com/iamenochchirima/execution-engine) | Leased runs, committed steps, crash recovery |
+
+A committed step must never be executed twice. The adapter boundary is what makes that possible without baking storage into the agent loop.
+
+## Quick start
 
 ```bash
-pnpm verify           # check:boundaries + typecheck + build + test + pack:verify
-pnpm cli              # run standalone example (scripted, or live with OPENAI_API_KEY)
-pnpm bench            # run cold-start, sequential, and concurrent micro-benchmarks
-pnpm bench:context    # run the 1M-token context assembly/compaction benchmark
+pnpm install
+pnpm build
+pnpm cli        # scripted run, or live with OPENAI_API_KEY
+pnpm test
 ```
+
+A scripted run needs no provider credentials:
+
+```ts
+import { createAgentRuntime, createScriptedModelAdapter } from "agent-runtime";
+
+const model = createScriptedModelAdapter([
+  { content: "Refunds are available within 30 days." },
+]);
+
+const outcome = await createAgentRuntime({ model }).run(
+  {
+    id: "faq",
+    instructions: "Answer from the refund policy.",
+    model: { model: "scripted" },
+  },
+  { prompt: "Can I get a refund after 45 days?" },
+);
+
+console.log(outcome.status, outcome.output);
+```
+
+Swap `createScriptedModelAdapter` for `createOpenAICompatibleFetchAdapter`, `createAnthropicFetchAdapter`, `createGoogleGeminiFetchAdapter`, or the multi-provider router. The loop does not change.
+
+## Context and budgets
+
+The runtime assumes context is finite and makes the trade-offs explicit.
+
+| Guard | Default |
+|---|---|
+| Background compaction | 65% of usable context |
+| Synchronous compaction | 80% |
+| Hard context cap | 95% |
+| Post-compaction target | 55% |
+| Output reserve | `max(maxOutputTokens, 10%, 4096)`, capped below the window |
+| Tool result cap | `min(12K tokens, 10% of usable context)` |
+| Run limits | 50 turns, 200 tool calls, 30 minutes |
+
+Soft limits wrap up or return `Paused`; hard budget violations surface as `BUDGET_EXCEEDED`.
+
+## What’s in the package
+
+| Entry point | What it gives you |
+|---|---|
+| `agent-runtime` | `createAgentRuntime`, `runAgent`, `streamAgent`, contracts |
+| `agent-runtime/contracts` | Run state, events, ports, policy types, error classes |
+| `agent-runtime/adapters/local` | In-process execution |
+| `agent-runtime/adapters/replay` | Deterministic replay for tests |
+| `agent-runtime/adapters/scripted-model` | Scripted model turns |
+| `agent-runtime/adapters/openai-fetch` | OpenAI-compatible chat |
+| `agent-runtime/adapters/openai-responses-fetch` | OpenAI Responses API |
+| `agent-runtime/adapters/anthropic-fetch` | Anthropic |
+| `agent-runtime/adapters/google-fetch` | Google Gemini |
+| `agent-runtime/adapters/providers` | 25+ provider presets and custom routing |
+| `agent-runtime/adapters/mcp` | MCP tool transport |
+| `agent-runtime/adapters/memory` | In-memory memory and knowledge ports |
+| `agent-runtime/adapters/telemetry` | Host-supplied OpenTelemetry tracing |
+
+Knowledge and memory are first-class tools (`createKnowledgeSearchTool`, `createRememberTool`), not hidden prompt tricks.
+
+## Design rules
+
+- **Core stays dependency-free.** No HTTP server, database client, or Node built-in in the core loop.
+- **Ports over vendors.** Model, tool, memory, knowledge, and execution backends are interfaces.
+- **Stable operation identity.** A step has one identity across retries and recovery.
+- **Events are the contract.** Hosts observe runs through typed events, not internal state.
+- **No silent side effects.** External tool calls are never blindly retried.
 
 ## Documentation
 
-- [Documentation index](docs/README.md)
-- [Offline architecture atlas](docs/atlas.html)
-- [Architecture decisions (ADRs)](docs/decisions/README.md)
-- [System context](docs/architecture/context.md)
-- [Component architecture](docs/architecture/components.md)
-- [Dependency rules](docs/architecture/dependencies.md)
+- [Concepts and contracts](docs/architecture/concepts.md)
+- [Execution lifecycle](docs/execution/lifecycle.md)
+- [Execution flow](docs/execution/execution-flow.md)
+- [Context and budget policy](docs/execution/context.md)
+- [Execution adapter decision](docs/decisions/0003-execution-adapter-and-operation-identity.md)
+- [Architecture decisions](docs/decisions/README.md)
 - [Contributing](CONTRIBUTING.md)
+
+## Related repositories
+
+- [`agent-server`](https://github.com/iamenochchirima/agent-server) — API/worker control plane that embeds this runtime.
+- [`execution-engine`](https://github.com/iamenochchirima/execution-engine) — durable execution backend for engine mode.
+- [`evals`](https://github.com/iamenochchirima/evals) — evaluation harness for measuring agent quality.
