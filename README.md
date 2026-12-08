@@ -24,7 +24,7 @@ import {
   createAgentRuntime,
   createProviderModelAdapter,
   type ToolDefinition,
-} from "agent-runtime";
+} from "@kasitek/agent-runtime";
 
 const runtime = createAgentRuntime({
   model: createProviderModelAdapter({
@@ -91,7 +91,8 @@ Use the Agent Runtime on its own or alongside these projects.
 
 ## Documentation
 
-See the [documentation](docs/README.md) for architecture, configuration, execution lifecycle, and advanced usage.
+- [Documentation](docs/README.md) — architecture, configuration, execution lifecycle, and advanced usage.
+- [Security policy](SECURITY.md)
 
 ## Contributing
 
