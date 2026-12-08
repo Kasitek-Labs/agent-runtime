@@ -5,7 +5,7 @@
 `agent-runtime` is an embeddable TypeScript core for running an agent turn: assemble context, call a model, execute tools, enforce policy and budgets, emit events, and stop at a resumable boundary. It has zero runtime dependencies and no server, database, or queue of its own.
 
 ```ts
-import { createAgentRuntime } from "agent-runtime";
+import { createAgentRuntime } from "@kasitek/agent-runtime";
 ```
 
 - Runs in-process on Node.js 24+ and Bun.
@@ -95,7 +95,7 @@ pnpm test
 A scripted run needs no provider credentials:
 
 ```ts
-import { createAgentRuntime, createScriptedModelAdapter } from "agent-runtime";
+import { createAgentRuntime, createScriptedModelAdapter } from "@kasitek/agent-runtime";
 
 const model = createScriptedModelAdapter([
   { content: "Refunds are available within 30 days." },
@@ -135,19 +135,19 @@ Soft limits wrap up or return `Paused`; hard budget violations surface as `BUDGE
 
 | Entry point | What it gives you |
 |---|---|
-| `agent-runtime` | `createAgentRuntime`, `runAgent`, `streamAgent`, contracts |
-| `agent-runtime/contracts` | Run state, events, ports, policy types, error classes |
-| `agent-runtime/adapters/local` | In-process execution |
-| `agent-runtime/adapters/replay` | Deterministic replay for tests |
-| `agent-runtime/adapters/scripted-model` | Scripted model turns |
-| `agent-runtime/adapters/openai-fetch` | OpenAI-compatible chat |
-| `agent-runtime/adapters/openai-responses-fetch` | OpenAI Responses API |
-| `agent-runtime/adapters/anthropic-fetch` | Anthropic |
-| `agent-runtime/adapters/google-fetch` | Google Gemini |
-| `agent-runtime/adapters/providers` | 25+ provider presets and custom routing |
-| `agent-runtime/adapters/mcp` | MCP tool transport |
-| `agent-runtime/adapters/memory` | In-memory memory and knowledge ports |
-| `agent-runtime/adapters/telemetry` | Host-supplied OpenTelemetry tracing |
+| `@kasitek/agent-runtime` | `createAgentRuntime`, `runAgent`, `streamAgent`, contracts |
+| `@kasitek/agent-runtime/contracts` | Run state, events, ports, policy types, error classes |
+| `@kasitek/agent-runtime/adapters/local` | In-process execution |
+| `@kasitek/agent-runtime/adapters/replay` | Deterministic replay for tests |
+| `@kasitek/agent-runtime/adapters/scripted-model` | Scripted model turns |
+| `@kasitek/agent-runtime/adapters/openai-fetch` | OpenAI-compatible chat |
+| `@kasitek/agent-runtime/adapters/openai-responses-fetch` | OpenAI Responses API |
+| `@kasitek/agent-runtime/adapters/anthropic-fetch` | Anthropic |
+| `@kasitek/agent-runtime/adapters/google-fetch` | Google Gemini |
+| `@kasitek/agent-runtime/adapters/providers` | 25+ provider presets and custom routing |
+| `@kasitek/agent-runtime/adapters/mcp` | MCP tool transport |
+| `@kasitek/agent-runtime/adapters/memory` | In-memory memory and knowledge ports |
+| `@kasitek/agent-runtime/adapters/telemetry` | Host-supplied OpenTelemetry tracing |
 
 Knowledge and memory are first-class tools (`createKnowledgeSearchTool`, `createRememberTool`), not hidden prompt tricks.
 

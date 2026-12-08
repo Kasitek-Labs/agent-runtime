@@ -3,7 +3,7 @@
 > Status: accepted (v0.1)
 
 ## Context
-`agent-runtime` is an embeddable TypeScript library intended to run inside host applications, CLI runners, and `agent-server` workers on both Node.js (24+/26+) and Bun. It must not bundle an HTTP server, database client, or mandatory external durable engine, and it must prevent coupling between core agent semantics and concrete provider/runtime implementations.
+`@kasitek/agent-runtime` is an embeddable TypeScript library intended to run inside host applications, CLI runners, and `agent-server` workers on both Node.js (24+/26+) and Bun. It must not bundle an HTTP server, database client, or mandatory external durable engine, and it must prevent coupling between core agent semantics and concrete provider/runtime implementations.
 
 ## Options
 1. **Single flat source tree with dual ESM + CommonJS build:** Simple initial layout, but risks leaking provider/Node-specific imports into core logic and doubles build artifacts with dual-package hazards.
