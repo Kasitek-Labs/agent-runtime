@@ -37,7 +37,7 @@ All modes use `AgentSessionPort` and typed `AgentMessage` mailboxes.
   protocol-independent router; the server wraps it with its repository.
 - Auth, tenancy, billing, UI, and remote A2A transport.
 
-`kasitek-agent-server` remains a contract target in this repository. The
+`agent-server` remains a contract target in this repository. The
 runtime adapters and router are real implementations, not test fixtures.
 
 ## Compatibility
