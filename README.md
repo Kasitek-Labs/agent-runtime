@@ -1,178 +1,99 @@
-# agent-runtime
+# KasiTek Labs Agent Runtime
 
-**The agent loop, without the platform.**
+A lightweight, open-source runtime for building and running AI agents and multi-agent systems.
 
-`agent-runtime` is an embeddable TypeScript core for running an agent turn: assemble context, call a model, execute tools, enforce policy and budgets, emit events, and stop at a resumable boundary. It has zero runtime dependencies and no server, database, or queue of its own.
+The runtime provides the core infrastructure for agent execution, including tool calling, context management, memory, and multi-agent orchestration. It is written in TypeScript, supports multiple model providers, and has zero runtime dependencies.
 
-```ts
-import { createAgentRuntime } from "@kasitek/agent-runtime";
+## Features
+
+- **Model-agnostic:** Work with OpenAI, Anthropic, Google, DeepSeek, OpenRouter, and locally hosted models.
+- **Tools & MCP:** Extend agents with custom tools, external APIs, and MCP servers.
+- **Context management & memory:** Manage long-running conversations, compact context automatically, and integrate memory and knowledge providers.
+- **Multi-agent orchestration:** Coordinate agents through delegation, handoffs, and agent-to-agent communication.
+- **Human in the loop:** Require human approval before executing sensitive operations.
+- **Durable execution:** Recover interrupted agent runs through a pluggable execution backend.
+- **Execution controls:** Enforce limits on cost, execution time, turns, and tool calls.
+- **Observability & testing:** Stream execution events, trace agent activity, and test agents deterministically.
+
+## Example
+
+Create an agent and give it access to a tool.
+
+```typescript
+import {
+  createAgentRuntime,
+  createProviderModelAdapter,
+  type ToolDefinition,
+} from "@kasitek/agent-runtime";
+
+const runtime = createAgentRuntime({
+  model: createProviderModelAdapter({
+    provider: "openai",
+    apiKey: process.env.OPENAI_API_KEY,
+  }),
+});
+
+const getTime: ToolDefinition = {
+  name: "get_time",
+  description: "Get the current time.",
+  inputSchema: {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+  },
+  execute: async () => ({
+    time: new Date().toISOString(),
+  }),
+};
+
+const result = await runtime.run(
+  {
+    id: "assistant",
+    instructions: "You are a helpful assistant.",
+    model: { model: "gpt-4o-mini" },
+    tools: [getTime],
+  },
+  { prompt: "What time is it?" },
+);
+
+if (result.status === "Completed") {
+  console.log(result.output);
+}
 ```
 
-- Runs in-process on Node.js 24+ and Bun.
-- Keeps the agent loop independent of any provider, transport, or database.
-- Makes every model and tool call a replayable step.
-- Lets the host choose local, replay, or durable execution.
+Explore more [examples](examples/) for streaming, multi-agent orchestration, approvals, and durable execution.
 
-## Where it fits
+## Getting started
 
-`agent-runtime` is the engine inside a host. [`agent-server`](https://github.com/iamenochchirima/agent-server) is the control plane; [`execution-engine`](https://github.com/iamenochchirima/execution-engine) is the durable backend used in engine mode.
-
-```mermaid
-flowchart TB
-  subgraph Clients["Clients"]
-    UI["Operator UI"]
-    SDK["API clients / SDKs"]
-    EV["evals"]
-  end
-
-  subgraph Server["agent-server"]
-    API["REST + SSE API"]
-    STATE["agents · sessions · runs"]
-    OUTBOX["outbox / dispatcher"]
-    WORKER["workers"]
-  end
-
-  subgraph Runtime["agent-runtime"]
-    LOOP["agent loop"]
-    CTX["context · policy · budgets"]
-    PORTS["model · tool · MCP adapters"]
-  end
-
-  ENGINE["execution-engine<br/>leases · steps · journal"]
-  MODELS["model providers"]
-  TOOLS["tools · MCP · knowledge"]
-
-  UI --> API
-  SDK --> API
-  EV -->|run + grade| API
-  API --> STATE --> OUTBOX
-  OUTBOX -->|inline / queue| WORKER
-  OUTBOX -->|engine mode| ENGINE
-  ENGINE -->|lease| WORKER
-  WORKER --> LOOP --> CTX --> PORTS
-  PORTS --> MODELS
-  PORTS --> TOOLS
-
-  classDef current fill:#fff3cd,stroke:#b8860b,stroke-width:2px
-  class LOOP,CTX,PORTS current
-```
-
-## The loop
-
-```mermaid
-flowchart LR
-  INPUT["input + definition"] --> CONTEXT["assemble context"]
-  CONTEXT --> MODEL["model call"]
-  MODEL -->|final answer| OUTCOME["outcome"]
-  MODEL -->|tool calls| POLICY["validate + approve"]
-  POLICY --> TOOL["execute tool"]
-  TOOL --> CONTEXT
-```
-
-Every pass through the loop is explicit. Context is budgeted. Tool calls are validated and authorized. Events are typed. A run ends as `Completed`, `Failed`, `Cancelled`, `Waiting`, or `Paused` — never as an ambiguous “still thinking”.
-
-## Execution adapters
-
-The loop does not know where durability comes from. That is an adapter decision.
-
-| Adapter | Use it for |
-|---|---|
-| `createLocalExecutionAdapter()` | In-process runs, local development, simple workers |
-| `createReplayTestAdapter()` | Deterministic crash-replay and approval tests |
-| Durable adapter from [`execution-engine`](https://github.com/iamenochchirima/execution-engine) | Leased runs, committed steps, crash recovery |
-
-A committed step must never be executed twice. The adapter boundary is what makes that possible without baking storage into the agent loop.
-
-## Quick start
+Requires Node.js 24+ and pnpm.
 
 ```bash
 pnpm install
 pnpm build
-pnpm cli        # scripted run, or live with OPENAI_API_KEY
-pnpm test
+pnpm cli
 ```
 
-A scripted run needs no provider credentials:
+To run the example with a live model, configure your `OPENAI_API_KEY` and run:
 
-```ts
-import { createAgentRuntime, createScriptedModelAdapter } from "@kasitek/agent-runtime";
-
-const model = createScriptedModelAdapter([
-  { content: "Refunds are available within 30 days." },
-]);
-
-const outcome = await createAgentRuntime({ model }).run(
-  {
-    id: "faq",
-    instructions: "Answer from the refund policy.",
-    model: { model: "scripted" },
-  },
-  { prompt: "Can I get a refund after 45 days?" },
-);
-
-console.log(outcome.status, outcome.output);
+```bash
+pnpm cli -- --live
 ```
 
-Swap `createScriptedModelAdapter` for `createOpenAICompatibleFetchAdapter`, `createAnthropicFetchAdapter`, `createGoogleGeminiFetchAdapter`, or the multi-provider router. The loop does not change.
+## Related projects
 
-## Context and budgets
+Use the Agent Runtime on its own or alongside these projects.
 
-The runtime assumes context is finite and makes the trade-offs explicit.
-
-| Guard | Default |
+| Project | Description |
 |---|---|
-| Background compaction | 65% of usable context |
-| Synchronous compaction | 80% |
-| Hard context cap | 95% |
-| Post-compaction target | 55% |
-| Output reserve | `max(maxOutputTokens, 10%, 4096)`, capped below the window |
-| Tool result cap | `min(12K tokens, 10% of usable context)` |
-| Run limits | 50 turns, 200 tool calls, 30 minutes |
-
-Soft limits wrap up or return `Paused`; hard budget violations surface as `BUDGET_EXCEEDED`.
-
-## What’s in the package
-
-| Entry point | What it gives you |
-|---|---|
-| `@kasitek/agent-runtime` | `createAgentRuntime`, `runAgent`, `streamAgent`, contracts |
-| `@kasitek/agent-runtime/contracts` | Run state, events, ports, policy types, error classes |
-| `@kasitek/agent-runtime/adapters/local` | In-process execution |
-| `@kasitek/agent-runtime/adapters/replay` | Deterministic replay for tests |
-| `@kasitek/agent-runtime/adapters/scripted-model` | Scripted model turns |
-| `@kasitek/agent-runtime/adapters/openai-fetch` | OpenAI-compatible chat |
-| `@kasitek/agent-runtime/adapters/openai-responses-fetch` | OpenAI Responses API |
-| `@kasitek/agent-runtime/adapters/anthropic-fetch` | Anthropic |
-| `@kasitek/agent-runtime/adapters/google-fetch` | Google Gemini |
-| `@kasitek/agent-runtime/adapters/providers` | 25+ provider presets and custom routing |
-| `@kasitek/agent-runtime/adapters/mcp` | MCP tool transport |
-| `@kasitek/agent-runtime/adapters/memory` | In-memory memory and knowledge ports |
-| `@kasitek/agent-runtime/adapters/telemetry` | Host-supplied OpenTelemetry tracing |
-
-Knowledge and memory are first-class tools (`createKnowledgeSearchTool`, `createRememberTool`), not hidden prompt tricks.
-
-## Design rules
-
-- **Core stays dependency-free.** No HTTP server, database client, or Node built-in in the core loop.
-- **Ports over vendors.** Model, tool, memory, knowledge, and execution backends are interfaces.
-- **Stable operation identity.** A step has one identity across retries and recovery.
-- **Events are the contract.** Hosts observe runs through typed events, not internal state.
-- **No silent side effects.** External tool calls are never blindly retried.
+| [Execution Engine](https://github.com/iamenochchirima/execution-engine) | Durable execution, scheduling, and workload management. |
+| [Agent Server](https://github.com/iamenochchirima/agent-server) | Deploy and manage agents through a standalone server. |
+| [Evals](https://github.com/iamenochchirima/evals) | Evaluate agent behaviour, reliability, and performance. |
 
 ## Documentation
 
-- [Concepts and contracts](docs/architecture/concepts.md)
-- [Execution lifecycle](docs/execution/lifecycle.md)
-- [Execution flow](docs/execution/execution-flow.md)
-- [Context and budget policy](docs/execution/context.md)
-- [Execution adapter decision](docs/decisions/0003-execution-adapter-and-operation-identity.md)
-- [Architecture decisions](docs/decisions/README.md)
-- [Contributing](CONTRIBUTING.md)
-
+- [Documentation](docs/README.md) — architecture, configuration, execution lifecycle, and advanced usage.
 - [Security policy](SECURITY.md)
 
-## Related repositories
+## Contributing
 
-- [`agent-server`](https://github.com/iamenochchirima/agent-server) — API/worker control plane that embeds this runtime.
-- [`execution-engine`](https://github.com/iamenochchirima/execution-engine) — durable execution backend for engine mode.
-- [`evals`](https://github.com/iamenochchirima/evals) — evaluation harness for measuring agent quality.
+Contributions are welcome. See the [contributing guide](CONTRIBUTING.md) to get started.
