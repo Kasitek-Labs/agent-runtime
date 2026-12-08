@@ -1,4 +1,4 @@
-import type { JsonObject } from "./types.js";
+import type { JsonObject } from "./json.js";
 
 export type ToolSource = "mcp" | "http" | "builtin" | "custom" | "delegation" | "handoff";
 export type ToolRisk = "read" | "write" | "destructive" | "external" | "financial" | "admin";
@@ -6,7 +6,7 @@ export type ApprovalMode = "ask" | "auto" | "full" | "custom";
 export type ApprovalAction = "allow" | "ask" | "deny";
 export type ApprovalScope =
   | "once"
-  | "conversation"
+  | "session"
   | "agent"
   | "connection"
   | "tool"
@@ -57,7 +57,7 @@ export interface ToolApprovalRequest {
   id: string;
   runId: string;
   agentId?: string;
-  conversationId?: string;
+  sessionId?: string;
   callId: string;
   toolName: string;
   displayName?: string;
@@ -111,6 +111,12 @@ export interface ApprovalEvaluation {
   autoReview: boolean;
   /** True when a built-in hard-deny rule matched. Hard denies cannot be overridden. */
   hardDenied?: boolean;
+  /**
+   * True when the tool performs an irreversible operation. These tools always
+   * require a one-off human decision, even in full-access mode, and never use
+   * sticky approvals or automatic review.
+   */
+  irreversible?: boolean;
 }
 
 export interface ToolApprovalMetadata {

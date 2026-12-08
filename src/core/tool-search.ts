@@ -228,6 +228,10 @@ export function createToolSearchTool(
         matches: matches.map((tool) => tool.name),
       });
       const loaded = ctx.registerTools?.(matches) ?? matches.map((tool) => tool.name);
+      const loadedNames = new Set(loaded);
+      const skipped = matches
+        .map((tool) => tool.name)
+        .filter((name) => !loadedNames.has(name));
       return {
         tools: matches.map((tool) => ({
           name: tool.name,
@@ -236,10 +240,14 @@ export function createToolSearchTool(
         loaded: [...loaded],
         ...(matches.length === 0
           ? { note: "No tools matched. Try broader keywords." }
-          : { note: "These tools are now callable. Use the exact names." }),
-        ...(loaded.length < matches.length
-          ? { skipped: matches.slice(loaded.length).map((tool) => tool.name) }
-          : {}),
+          : skipped.length === 0
+            ? { note: "These tools are now callable. Use the exact names." }
+            : {
+                note:
+                  "Some tools could not be loaded because the session tool limit was reached. " +
+                  "Use a narrower query or call the loaded tools first.",
+              }),
+        ...(skipped.length > 0 ? { skipped } : {}),
       };
     },
   };

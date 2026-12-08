@@ -7,16 +7,22 @@ import type {
 } from "../contracts/index.js";
 
 export interface ResolvedContextPolicy {
+  /** The model's real window, before any cost ceiling. */
   contextWindow?: number;
+  /** The window used for budgeting after costWindowRatio is applied. */
+  effectiveContextWindow?: number;
+  costWindowRatio: number;
   overrideTokens?: number;
   reserveOutputTokens: number;
   usableTokens?: number;
+  maintenanceAtTokens?: number;
   backgroundAtTokens?: number;
   compactAtTokens?: number;
   hardCapTokens?: number;
   postCompactTargetTokens?: number;
   maxToolResultTokens: number;
   keepRecentTurns: number;
+  keepRecentTokens: number;
   summaryMaxTokens: number;
   toolOutputMaxTokens: number;
   summarizer?: ContextPolicy["summarizer"];
@@ -54,13 +60,16 @@ export function resolveContextPolicy(
       : undefined;
 
   const overrideTokens = context.overrideTokens ?? legacyWindow;
-  const rawWindow = overrideTokens ?? modelWindow;
-  const contextWindow =
-    rawWindow !== undefined
-      ? context.costWindowCap !== undefined
-        ? Math.min(rawWindow, context.costWindowCap)
-        : rawWindow
-      : DEFAULT_CONTEXT_WINDOW;
+  const rawWindow = overrideTokens ?? modelWindow ?? DEFAULT_CONTEXT_WINDOW;
+  const costWindowRatio = clampRatio(
+    context.costWindowRatio,
+    1,
+    "costWindowRatio",
+  );
+  const effectiveContextWindow = Math.max(
+    1,
+    Math.floor(rawWindow * costWindowRatio),
+  );
   const source: ResolvedContextPolicy["source"] =
     overrideTokens !== undefined
       ? legacyWindow !== undefined
@@ -73,8 +82,14 @@ export function resolveContextPolicy(
   const defaultBackground = legacyWindow !== undefined ? 1 : 0.65;
   const defaultCompact = legacyWindow !== undefined ? 1 : 0.8;
   const defaultHardCap = legacyWindow !== undefined ? 1 : 0.95;
-  const defaultTarget = legacyWindow !== undefined ? 0.55 : 0.55;
+  const defaultTarget = 0.55;
+  const defaultMaintenance = legacyWindow !== undefined ? 1 : 0.5;
 
+  const maintenanceRatio = clampRatio(
+    context.maintenanceAtRatio,
+    defaultMaintenance,
+    "maintenanceAtRatio",
+  );
   const backgroundRatio = clampRatio(
     context.backgroundAtRatio,
     defaultBackground,
@@ -87,56 +102,60 @@ export function resolveContextPolicy(
     defaultTarget,
     "postCompactTargetRatio",
   );
-  if (backgroundRatio > compactRatio || compactRatio > hardCapRatio) {
+  if (
+    maintenanceRatio > backgroundRatio ||
+    backgroundRatio > compactRatio ||
+    compactRatio > hardCapRatio
+  ) {
     throw new Error(
-      "ContextPolicy ratios must satisfy backgroundAtRatio <= compactAtRatio <= hardCapRatio",
+      "ContextPolicy ratios must satisfy maintenanceAtRatio <= backgroundAtRatio <= compactAtRatio <= hardCapRatio",
     );
   }
 
   const maxOutput = agent.model.maxOutputTokens ?? modelCapabilities?.maxOutputTokens ?? 0;
   const reserveOutputTokens =
     typeof context.reserveOutputTokens === "number"
-      ? context.reserveOutputTokens
+      ? Math.min(context.reserveOutputTokens, Math.max(1, effectiveContextWindow - 1))
       : overrideTokens !== undefined
         ? 0
-        : contextWindow !== undefined
-          ? Math.min(
-              Math.max(maxOutput, Math.floor(contextWindow * 0.1), 4096),
-              Math.max(1, contextWindow - 1),
-            )
-          : 0;
+        : Math.min(
+            Math.max(maxOutput, Math.floor(effectiveContextWindow * 0.1), 4096),
+            Math.max(4096, Math.floor(effectiveContextWindow * 0.25)),
+          );
 
-  const usableTokens =
-    contextWindow !== undefined
-      ? Math.max(1, contextWindow - reserveOutputTokens)
-      : undefined;
-
+  const usableTokens = Math.max(1, effectiveContextWindow - reserveOutputTokens);
   const maxToolResultTokens =
     context.maxToolResultTokens ??
-    (usableTokens !== undefined
-      ? Math.min(4_000, Math.floor(usableTokens * 0.1))
-      : 4_000);
+    Math.max(256, Math.min(12_000, Math.floor(usableTokens * 0.1)));
+  const summaryMaxTokens =
+    context.summaryMaxTokens ??
+    legacy?.summaryMaxTokens ??
+    Math.max(400, Math.min(2_000, Math.floor(usableTokens * 0.02)));
+  const toolOutputMaxTokens =
+    context.toolOutputMaxTokens ??
+    legacy?.toolOutputMaxTokens ??
+    Math.max(256, Math.min(4_000, Math.floor(usableTokens * 0.04)));
+  const keepRecentTokens =
+    context.keepRecentTokens ??
+    Math.max(256, Math.min(20_000, Math.floor(usableTokens * 0.15)));
 
   return {
-    ...(contextWindow !== undefined ? { contextWindow } : {}),
+    contextWindow: rawWindow,
+    effectiveContextWindow,
+    costWindowRatio,
     ...(overrideTokens !== undefined ? { overrideTokens } : {}),
     reserveOutputTokens,
-    ...(usableTokens !== undefined ? { usableTokens } : {}),
-    ...(usableTokens !== undefined
-      ? {
-          backgroundAtTokens: Math.floor(usableTokens * backgroundRatio),
-          compactAtTokens: Math.floor(usableTokens * compactRatio),
-          hardCapTokens: Math.floor(usableTokens * hardCapRatio),
-          postCompactTargetTokens: Math.floor(usableTokens * targetRatio),
-        }
-      : {}),
+    usableTokens,
+    maintenanceAtTokens: Math.floor(usableTokens * maintenanceRatio),
+    backgroundAtTokens: Math.floor(usableTokens * backgroundRatio),
+    compactAtTokens: Math.floor(usableTokens * compactRatio),
+    hardCapTokens: Math.floor(usableTokens * hardCapRatio),
+    postCompactTargetTokens: Math.floor(usableTokens * targetRatio),
     maxToolResultTokens,
     keepRecentTurns: context.keepRecentTurns ?? legacy?.keepRecentTurns ?? 6,
-    summaryMaxTokens: context.summaryMaxTokens ?? legacy?.summaryMaxTokens ?? 400,
-    toolOutputMaxTokens:
-      context.toolOutputMaxTokens ??
-      legacy?.toolOutputMaxTokens ??
-      Math.max(64, maxToolResultTokens),
+    keepRecentTokens,
+    summaryMaxTokens,
+    toolOutputMaxTokens,
     ...(context.summarizer ?? legacy?.summarizer
       ? { summarizer: context.summarizer ?? legacy?.summarizer }
       : {}),

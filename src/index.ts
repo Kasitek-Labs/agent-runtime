@@ -2,10 +2,11 @@ export * from "./contracts/index.js";
 export * from "./composition/index.js";
 export {
   createDelegationTool,
-  applyHandoffToConversation,
+  applyHandoffToSession,
+  buildFilteredHandoffMessages,
   buildHandoffInput,
-  ConversationRouter,
-  createConversationRouter,
+  SessionRouter,
+  createSessionRouter,
   createHandoffTool,
   createKnowledgeSearchTool,
   createLocalAgentSessionPort,
@@ -30,9 +31,10 @@ export {
   toPublicRunEvents,
   type DelegateToolOptions,
   type DelegationToolOptions,
+  type FilteredHandoffOptions,
   type KnowledgeSearchToolOptions,
-  type ConversationRouting,
-  type ConversationRouterOptions,
+  type SessionRouting,
+  type SessionRouterOptions,
   type LocalAgentSessionPortOptions,
   type RememberToolOptions,
   type SessionTaskToolOptions,
@@ -40,6 +42,7 @@ export {
   type ToolSearchOptions,
 } from "./core/index.js";
 export {
+  COMPACTION_SUMMARY_VERSION,
   assembleContext,
   buildContextWithCompaction,
   estimateMessageTokens,
@@ -78,6 +81,10 @@ export {
   createOpenAICompatibleFetchAdapter,
   type OpenAICompatibleFetchOptions,
 } from "./adapters/model/openai-fetch.js";
+export {
+  parseDsmlToolCalls,
+  type DsmlParseResult,
+} from "./contracts/dsml.js";
 export {
   OpenAIResponsesFetchAdapter,
   createOpenAIResponsesFetchAdapter,

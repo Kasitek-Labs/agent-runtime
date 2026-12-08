@@ -79,6 +79,19 @@ describe("approval policy", () => {
     expect(evaluate(tool(), { mode: "custom" }).action).toBe("ask");
   });
 
+  it("always asks for irreversible tools, even in full mode", () => {
+    const result = evaluate(
+      tool({ name: "mcp_stash__delete_todo_permanently", risk: "destructive" }),
+      {
+        mode: "full",
+        rules: [{ id: "allow-all", match: { tool: "*" }, action: "allow" }],
+      },
+    );
+    expect(result.action).toBe("ask");
+    expect(result.irreversible).toBe(true);
+    expect(result.autoReview).toBe(false);
+  });
+
   it("infers risk from annotations and names", () => {
     expect(inferToolRisk(tool({ name: "unknown" }))).toBe("write");
     expect(inferToolRisk(tool({ name: "unknown", annotations: { readOnlyHint: true } }))).toBe("read");
@@ -129,6 +142,7 @@ describe("approval policy", () => {
     const request: ToolApprovalRequest = {
       id: "req-1",
       runId: "run-1",
+      sessionId: "sess-1",
       callId: "call-1",
       toolName: "mcp_linear__delete_project",
       source: "mcp",
@@ -139,12 +153,13 @@ describe("approval policy", () => {
       fingerprint: "abc",
       reason: "delete",
       policyMode: "ask",
-      scopes: ["once", "conversation", "agent", "connection", "tool", "target", "always"],
+      scopes: ["once", "session", "agent", "connection", "tool", "target", "always"],
       turn: 1,
       actionIndex: 0,
       createdAtMs: 0,
     };
     expect(approvalScopeKey(request, "once")).toBe("once:req-1");
+    expect(approvalScopeKey(request, "session")).toContain("sess-1");
     expect(approvalScopeKey(request, "tool")).toBe("tool:mcp:mcp_linear__delete_project");
     expect(approvalScopeKey(request, "connection")).toContain("linear");
     expect(approvalScopeKey(request, "target")).toContain("P-KAS-16");

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyHandoffToConversation,
+  applyHandoffToSession,
+  buildFilteredHandoffMessages,
   buildHandoffInput,
   createA2AAgentSessionPort,
   createAgentRuntime,
@@ -629,8 +630,8 @@ describe("v0.3 multi-agent sessions", () => {
     expect(buildHandoffInput(state, { mode: "lastN", turns: 1 }).messages).toHaveLength(1);
     expect(buildHandoffInput(state, { mode: "summary" }).messages?.[0]?.role).toBe("user");
 
-    const routed = applyHandoffToConversation(
-      { conversationId: "c1", activeAgentId: "triage" },
+    const routed = applyHandoffToSession(
+      { sessionId: "s1", activeAgentId: "triage" },
       {
         status: "Handoff",
         runId: "r1",
@@ -641,6 +642,23 @@ describe("v0.3 multi-agent sessions", () => {
       },
     );
     expect(routed.activeAgentId).toBe("billing");
+
+    const filtered = buildFilteredHandoffMessages(
+      [
+        { id: "m1", role: "user", content: "find project" },
+        { id: "m2", role: "assistant", content: "", toolCalls: [{ callId: "c1", name: "secret_tool", arguments: {} }] },
+        { id: "m3", role: "tool", callId: "c1", toolName: "secret_tool", content: { secret: 1 } },
+        { id: "m4", role: "assistant", content: "Found project." },
+      ],
+      { fromAgentId: "triage", toAgentId: "billing" },
+    );
+    expect(filtered.some((m) => m.role === "tool")).toBe(false);
+    expect(filtered.some((m) => m.role === "assistant" && "toolCalls" in m && m.toolCalls?.length)).toBe(false);
+    expect(filtered.map((m) => m.content)).toEqual([
+      "find project",
+      "Found project.",
+      "[Session handed off from triage to billing]",
+    ]);
   });
 
   it("replays idempotent spawn/send/close operations", async () => {
@@ -688,17 +706,17 @@ describe("v0.3 multi-agent sessions", () => {
     await replayed.close();
   });
 
-  it("routes a conversation turn after handoff through a reference server service", async () => {
+  it("routes a session turn after handoff through a reference server service", async () => {
     const store = new InMemoryAgentSessionStore();
     const service = {
-      conversations: new Map<string, { conversationId: string; activeAgentId: string }>(),
-      async route(conversationId: string, outcome: Parameters<typeof applyHandoffToConversation>[1]) {
-        const conversation = this.conversations.get(conversationId) ?? {
-          conversationId,
+      sessions: new Map<string, { sessionId: string; activeAgentId: string }>(),
+      async route(sessionId: string, outcome: Parameters<typeof applyHandoffToSession>[1]) {
+        const session = this.sessions.get(sessionId) ?? {
+          sessionId,
           activeAgentId: "triage",
         };
-        const next = applyHandoffToConversation(conversation, outcome);
-        this.conversations.set(conversationId, next);
+        const next = applyHandoffToSession(session, outcome);
+        this.sessions.set(sessionId, next);
         return next;
       },
       async tree(rootSessionId: string) {
@@ -706,7 +724,7 @@ describe("v0.3 multi-agent sessions", () => {
       },
     };
     const state = createInitialRunState("run", [{ role: "user", content: "refund please" }]);
-    const routed = await service.route("conversation-1", {
+    const routed = await service.route("session-1", {
       status: "Handoff",
       runId: "run",
       toAgentId: "billing",

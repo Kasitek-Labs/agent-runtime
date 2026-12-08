@@ -24,7 +24,7 @@ export function createHandoffTool(target: HandoffTarget): ToolDefinition {
     displayName: `Transfer to ${target.agentId}`,
     description:
       target.description +
-      (target.when ? ` Use when: ${target.when}.` : " Transfer the conversation to this specialist."),
+      (target.when ? ` Use when: ${target.when}.` : " Transfer the session to this specialist."),
     inputSchema: {
       type: "object",
       properties: {

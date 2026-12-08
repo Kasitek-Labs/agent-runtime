@@ -90,7 +90,7 @@ export interface PendingApproval {
   opId: string;
   requestId?: string;
   agentId?: string;
-  conversationId?: string;
+  sessionId?: string;
   callId: string;
   toolName: string;
   displayName?: string;

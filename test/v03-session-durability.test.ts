@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildHandoffInput,
-  ConversationRouter,
+  SessionRouter,
   createAgentRuntime,
   createInitialRunState,
   createLocalAgentSessionPort,
@@ -20,7 +20,7 @@ import {
 } from "../src/index.js";
 import {
   FileAgentSessionStore,
-  FileConversationStore,
+  FileSessionRouteStore,
 } from "../src/node/adapters/session/file-store.js";
 
 const tempDirs: string[] = [];
@@ -180,19 +180,19 @@ describe("durable agent sessions", () => {
     expect(parentMessages[0]?.content).toBe("parent task");
   });
 
-  it("persists conversation active-agent routing across router instances", async () => {
+  it("persists session active-agent routing across router instances", async () => {
     const filePath = await tempFile();
     const state = createInitialRunState("run-route", [
       { role: "user", content: "I need a refund" },
     ]);
-    const firstRouter = new ConversationRouter({
-      store: new FileConversationStore(filePath),
+    const firstRouter = new SessionRouter({
+      store: new FileSessionRouteStore(filePath),
     });
     const created = await firstRouter.create({
-      conversationId: "conversation-1",
+      sessionId: "session-1",
       activeAgentId: "triage",
     });
-    const routed = await firstRouter.route("conversation-1", {
+    const routed = await firstRouter.route("session-1", {
       status: "Handoff",
       runId: "run-route",
       toAgentId: "billing",
@@ -202,11 +202,11 @@ describe("durable agent sessions", () => {
     });
     expect(routed.activeAgentId).toBe("billing");
 
-    const secondRouter = new ConversationRouter({
-      store: new FileConversationStore(filePath),
+    const secondRouter = new SessionRouter({
+      store: new FileSessionRouteStore(filePath),
     });
-    expect(await secondRouter.activeAgent("conversation-1")).toBe("billing");
-    const restored = await secondRouter.get("conversation-1");
+    expect(await secondRouter.activeAgent("session-1")).toBe("billing");
+    const restored = await secondRouter.get("session-1");
     expect(restored?.createdAtMs).toBe(created.createdAtMs);
     expect(restored?.updatedAtMs).toBeGreaterThanOrEqual(created.createdAtMs);
   });
@@ -299,18 +299,18 @@ describe("durable agent sessions", () => {
 describe("session hardening", () => {
   it("routes the next turn to the handoff target and back to the parent", async () => {
     const filePath = await tempFile();
-    const router = new ConversationRouter({
-      store: new FileConversationStore(filePath),
+    const router = new SessionRouter({
+      store: new FileSessionRouteStore(filePath),
     });
     await router.create({
-      conversationId: "conversation-route",
+      sessionId: "session-route",
       activeAgentId: "triage",
       parentAgentId: "supervisor",
     });
     const state = createInitialRunState("run-route", [
       { role: "user", content: "I need a refund" },
     ]);
-    const routed = await router.route("conversation-route", {
+    const routed = await router.route("session-route", {
       status: "Handoff",
       runId: "run-route",
       toAgentId: "billing",
@@ -326,7 +326,7 @@ describe("session hardening", () => {
     const nextTurn = await runtime.run(
       {
         id: routed.activeAgentId,
-        instructions: "Handle the routed conversation.",
+        instructions: "Handle the routed session.",
         model: { model: "scripted" },
       },
       { prompt: "continue" },
@@ -336,7 +336,7 @@ describe("session hardening", () => {
       expect(nextTurn.output).toBe("billing handled it");
     }
 
-    const handback = await router.route("conversation-route", {
+    const handback = await router.route("session-route", {
       status: "Handoff",
       runId: "run-handback",
       toAgentId: "billing",
@@ -348,7 +348,7 @@ describe("session hardening", () => {
     expect(handback.activeAgentId).toBe("supervisor");
   });
 
-  it("summarizes an all-context handoff when the conversation is too large", () => {
+  it("summarizes an all-context handoff when the session is too large", () => {
     const state = createInitialRunState(
       "run-context",
       Array.from({ length: 6 }, (_, index) => ({
@@ -360,7 +360,7 @@ describe("session hardening", () => {
     expect(full.messages).toHaveLength(6);
     const summarized = buildHandoffInput(state, { mode: "all" }, { maxTokens: 10 });
     expect(summarized.messages).toHaveLength(1);
-    expect(summarized.messages?.[0]?.content).toContain("Conversation handed off");
+    expect(summarized.messages?.[0]?.content).toContain("Session handed off");
   });
 
   it("projects the session tree from lifecycle events", async () => {

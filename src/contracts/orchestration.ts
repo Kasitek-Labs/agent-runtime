@@ -139,20 +139,19 @@ export class UnknownSessionError extends RuntimeError {
   }
 }
 
-export interface ConversationRouting {
-  conversationId: string;
+export interface SessionRouting {
+  sessionId: string;
   activeAgentId: string;
   rootSessionId?: string;
-  sessionId?: string;
   parentAgentId?: string;
 }
 
-export interface ConversationRecord extends ConversationRouting {
+export interface SessionRouteRecord extends SessionRouting {
   createdAtMs: number;
   updatedAtMs: number;
 }
 
-export interface ConversationStore {
-  get(conversationId: string): Promise<ConversationRecord | undefined>;
-  put(record: ConversationRecord): Promise<void>;
+export interface SessionRouteStore {
+  get(sessionId: string): Promise<SessionRouteRecord | undefined>;
+  put(record: SessionRouteRecord): Promise<void>;
 }

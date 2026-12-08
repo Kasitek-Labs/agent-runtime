@@ -184,6 +184,14 @@ export type RunEvent =
       queueLength: number;
     }
   | {
+      type: "context.maintained";
+      runId: string;
+      turn: number;
+      prunedToolOutputs: number;
+      tokensBefore: number;
+      tokensAfter: number;
+    }
+  | {
       type: "context.compacted";
       runId: string;
       turn: number;
@@ -192,6 +200,7 @@ export type RunEvent =
       tokensBefore: number;
       tokensAfter: number;
       summary: boolean;
+      strategy?: "llm" | "deterministic-fallback";
       truncated?: boolean;
     }
   | {
@@ -199,10 +208,13 @@ export type RunEvent =
       runId: string;
       turn: number;
       contextWindow: number;
+      effectiveContextWindow?: number;
+      costWindowRatio?: number;
+      windowSource?: "model" | "context" | "legacy" | "default" | "none";
       usableTokens: number;
       estimatedInputTokens: number;
       usageRatio: number;
-      trigger: "none" | "background" | "compact" | "hard_cap";
+      trigger: "none" | "maintenance" | "background" | "compact" | "hard_cap";
     }
   | {
       type: "context.retrieval_failed";

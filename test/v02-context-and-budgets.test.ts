@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createAgentRuntime,
   createInMemoryKnowledgeAdapter,
@@ -40,6 +40,165 @@ describe("v0.2 context policy, budgets, and safety", () => {
     expect(policy.backgroundAtTokens).toBe(3837);
     expect(policy.compactAtTokens).toBe(4723);
     expect(policy.hardCapTokens).toBe(5608);
+  });
+
+  it("uses the real model window with an optional cost ratio", () => {
+    const policy = resolveContextPolicy(
+      agent({
+        model: { model: "one-million", contextWindow: 1_048_576, maxOutputTokens: 8_192 },
+        context: { costWindowRatio: 0.4 },
+      }),
+    );
+    expect(policy.contextWindow).toBe(1_048_576);
+    expect(policy.effectiveContextWindow).toBe(419_430);
+    expect(policy.costWindowRatio).toBe(0.4);
+    expect(policy.usableTokens).toBeGreaterThan(300_000);
+    expect(policy.source).toBe("model");
+  });
+
+  it("compacts a 32k model with a long history", async () => {
+    const long = "word ".repeat(800);
+    const messages: Message[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      messages.push({ role: "user", content: `Question ${i}: ${long}` });
+      messages.push({ role: "assistant", content: `Answer ${i}: ${long}` });
+    }
+    messages.push({ role: "user", content: "final question" });
+    const prepared = await buildContextWithCompaction({
+      runId: "32k-compact-test",
+      identity: { principalId: "u1", grants: [] },
+      instructions: "Test instructions",
+      messages,
+      authorizedTools: [],
+      agent: agent({
+        model: { model: "scripted", contextWindow: 32_000, maxOutputTokens: 1_000 },
+        context: { keepRecentTurns: 2 },
+      }),
+    });
+    expect(prepared.compactionStats.trigger).not.toBe("none");
+    expect(prepared.compactionStats.summary).toBe(true);
+    expect(prepared.compactionStats.contextWindow).toBe(32_000);
+  });
+
+  it("runs maintenance before major compaction and reports it separately", async () => {
+    const messages: Message[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const toolName = i === 0 ? "mcp_stash__list_todos" : "echo";
+      messages.push({ role: "user", content: `Question ${i}` });
+      messages.push({
+        role: "assistant",
+        content: "",
+        toolCalls: [{ callId: `call-${i}`, name: toolName, arguments: {} }],
+      });
+      messages.push({
+        role: "tool",
+        callId: `call-${i}`,
+        toolName,
+        content: "X".repeat(2_000),
+      });
+      messages.push({ role: "assistant", content: `Answer ${i}` });
+    }
+    messages.push({ role: "user", content: "final question" });
+    const prepared = await buildContextWithCompaction({
+      runId: "maintenance-test",
+      identity: { principalId: "u1", grants: [] },
+      instructions: "Test instructions",
+      messages,
+      authorizedTools: [],
+      agent: agent({
+        context: {
+          contextWindow: 10_000,
+          maintenanceAtRatio: 0.5,
+          keepRecentTokens: 400,
+        },
+        model: { model: "scripted", maxOutputTokens: 1000 },
+      }),
+    });
+    expect(prepared.compactionStats.maintained).toBe(true);
+    expect(prepared.compactionStats.maintenancePrunedToolOutputs).toBeGreaterThan(0);
+    expect(prepared.compactionStats.summary).toBe(false);
+    expect(prepared.compactionStats.trigger).toBe("none");
+    expect(
+      prepared.messages.some(
+        (message) =>
+          message.role === "tool" &&
+          typeof message.content === "object" &&
+          message.content !== null &&
+          (message.content as { compacted?: boolean }).compacted === true,
+      ),
+    ).toBe(true);
+    const retrieval = prepared.messages.find(
+      (message) => message.role === "tool" && message.toolName === "mcp_stash__list_todos",
+    );
+    expect(retrieval?.role).toBe("tool");
+    expect(typeof retrieval?.content).toBe("string");
+  });
+
+  it("uses a custom LLM summarizer and records the custom strategy", async () => {
+    const summarizer = vi.fn(async () => [
+      "## Objective",
+      "Continue the task.",
+      "## Requirements",
+      "None.",
+      "## Decisions",
+      "None.",
+      "## Work State",
+      "The test ran.",
+      "## Next Move",
+      "None.",
+      "## Relevant Context",
+      "None.",
+    ].join("\n"));
+    const long = "word ".repeat(300);
+    const messages: Message[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      messages.push({ role: "user", content: `Question ${i}: ${long}` });
+      messages.push({ role: "assistant", content: `Answer ${i}: ${long}` });
+    }
+    messages.push({ role: "user", content: "final question" });
+    const prepared = await buildContextWithCompaction({
+      runId: "llm-summary-test",
+      identity: { principalId: "u1", grants: [] },
+      instructions: "Test instructions",
+      messages,
+      authorizedTools: [],
+      agent: agent({
+        context: { contextWindow: 10_000, keepRecentTurns: 2, summarizer },
+        model: { model: "scripted", maxOutputTokens: 1000 },
+      }),
+    });
+    expect(summarizer).toHaveBeenCalled();
+    expect(prepared.compactionStats.summary).toBe(true);
+    expect(prepared.compaction?.strategy).toBe("custom");
+    expect(String(prepared.messages[0]?.content)).toContain("## Objective");
+  });
+
+  it("falls back to a framed deterministic checkpoint when the summarizer fails", async () => {
+    const summarizer = vi.fn(async () => {
+      throw new Error("summarizer unavailable");
+    });
+    const long = "word ".repeat(300);
+    const messages: Message[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      messages.push({ role: "user", content: `Question ${i}: ${long}` });
+      messages.push({ role: "assistant", content: `Answer ${i}: ${long}` });
+    }
+    messages.push({ role: "user", content: "final question" });
+    const prepared = await buildContextWithCompaction({
+      runId: "llm-summary-fallback-test",
+      identity: { principalId: "u1", grants: [] },
+      instructions: "Test instructions",
+      messages,
+      authorizedTools: [],
+      agent: agent({
+        context: { contextWindow: 10_000, keepRecentTurns: 2, summarizer },
+        model: { model: "scripted", maxOutputTokens: 1000 },
+      }),
+    });
+    expect(summarizer).toHaveBeenCalled();
+    expect(prepared.compactionStats.strategy).toBe("deterministic-fallback");
+    expect(String(prepared.messages[0]?.content)).toContain("[Completed earlier conversation");
+    expect(String(prepared.messages[0]?.content)).toContain("[End of completed history");
   });
 
   it("compacts at the percentage and emits a persisted summary role", async () => {

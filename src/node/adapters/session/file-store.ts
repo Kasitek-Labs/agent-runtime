@@ -4,9 +4,9 @@ import type {
   AgentMessage,
   AgentSessionDescriptor,
   AgentSessionStore,
-  ConversationRecord,
-  ConversationStore,
   RunState,
+  SessionRouteRecord,
+  SessionRouteStore,
 } from "../../../contracts/index.js";
 
 interface SessionFile {
@@ -14,7 +14,7 @@ interface SessionFile {
   sessions: Record<string, AgentSessionDescriptor>;
   messages: Record<string, AgentMessage[]>;
   states: Record<string, RunState>;
-  conversations: Record<string, ConversationRecord>;
+  sessionRoutes: Record<string, SessionRouteRecord>;
 }
 
 function emptyFile(): SessionFile {
@@ -23,7 +23,7 @@ function emptyFile(): SessionFile {
     sessions: {},
     messages: {},
     states: {},
-    conversations: {},
+    sessionRoutes: {},
   };
 }
 
@@ -61,7 +61,7 @@ async function readJson(filePath: string): Promise<SessionFile> {
       sessions: parsed.sessions ?? {},
       messages: parsed.messages ?? {},
       states: parsed.states ?? {},
-      conversations: parsed.conversations ?? {},
+      sessionRoutes: parsed.sessionRoutes ?? {},
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyFile();
@@ -167,24 +167,24 @@ export class FileAgentSessionStore implements AgentSessionStore {
   }
 }
 
-export class FileConversationStore implements ConversationStore {
+export class FileSessionRouteStore implements SessionRouteStore {
   private readonly filePath: string;
 
   constructor(filePath: string) {
     this.filePath = filePath;
   }
 
-  async get(conversationId: string): Promise<ConversationRecord | undefined> {
+  async get(sessionId: string): Promise<SessionRouteRecord | undefined> {
     return withFileLock(
       this.filePath,
-      async () => (await readJson(this.filePath)).conversations[conversationId],
+      async () => (await readJson(this.filePath)).sessionRoutes[sessionId],
     );
   }
 
-  async put(record: ConversationRecord): Promise<void> {
+  async put(record: SessionRouteRecord): Promise<void> {
     await withFileLock(this.filePath, async () => {
       const data = await readJson(this.filePath);
-      data.conversations[record.conversationId] = structuredClone(record);
+      data.sessionRoutes[record.sessionId] = structuredClone(record);
       await writeJson(this.filePath, data);
     });
   }

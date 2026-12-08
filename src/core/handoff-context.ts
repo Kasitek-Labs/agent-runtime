@@ -5,7 +5,7 @@ import {
 import type { ContextFork, Message, RunInput, RunState } from "../contracts/index.js";
 
 function summarize(messages: readonly Message[], maxTokens = 800): string {
-  const lines: string[] = ["[Conversation handed off]"];
+  const lines: string[] = ["[Session handed off]"];
   for (const message of messages) {
     const text =
       message.role === "tool"
@@ -24,8 +24,53 @@ function summarize(messages: readonly Message[], maxTokens = 800): string {
  * when it starts the target agent's next run.
  */
 export interface HandoffInputOptions {
-  /** Summarize `all` when the conversation exceeds this token estimate. */
+  /** Summarize `all` when the session exceeds this token estimate. */
   maxTokens?: number;
+}
+
+export interface FilteredHandoffOptions {
+  fromAgentId?: string;
+  toAgentId?: string;
+  contextMode?: "filtered" | "full";
+}
+
+/**
+ * Filter prior session messages across an agent handoff boundary so the
+ * receiving agent does not see another agent's raw tool_call/tool pairs
+ * unless `contextMode: "full"` is explicitly requested.
+ */
+export function buildFilteredHandoffMessages(
+  messages: readonly Message[],
+  options: FilteredHandoffOptions = {},
+): Message[] {
+  if (options.contextMode === "full") {
+    return structuredClone([...messages]);
+  }
+  const out: Message[] = [];
+  for (const message of messages) {
+    if (message.role === "tool") continue;
+    if (message.role === "assistant") {
+      if (!message.content?.trim()) continue;
+      const clone: Message = {
+        ...(message.id ? { id: message.id } : {}),
+        role: "assistant",
+        content: message.content,
+        ...(message.parts ? { parts: structuredClone(message.parts) } : {}),
+      };
+      out.push(clone);
+      continue;
+    }
+    out.push(structuredClone(message));
+  }
+  if (options.fromAgentId || options.toAgentId) {
+    const from = options.fromAgentId ?? "previous agent";
+    const to = options.toAgentId ?? "current agent";
+    out.push({
+      role: "system",
+      content: `[Session handed off from ${from} to ${to}]`,
+    });
+  }
+  return out;
 }
 
 export function buildHandoffInput(
