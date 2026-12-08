@@ -6,11 +6,11 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/iamenochchirima/agent-runtime.git"
+    "url": "git+https://github.com/Kasitek-Labs/agent-runtime.git"
   },
-  "homepage": "https://github.com/iamenochchirima/agent-runtime#readme",
+  "homepage": "https://github.com/Kasitek-Labs/agent-runtime#readme",
   "bugs": {
-    "url": "https://github.com/iamenochchirima/agent-runtime/issues"
+    "url": "https://github.com/Kasitek-Labs/agent-runtime/issues"
   },
   "keywords": [
     "agent",
