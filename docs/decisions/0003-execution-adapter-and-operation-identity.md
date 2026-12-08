@@ -3,7 +3,7 @@
 > Status: accepted (v0.1)
 
 ## Context
-`kasitek-agent-runtime` must run in-process with zero durable infrastructure (`LocalExecutionAdapter`) while preserving an exact step boundary so external durable backends (such as `kasitek-execution-engine`) and crash-replay tests (`ReplayTestAdapter`) can record outcomes, avoid re-executing committed LLM/tool calls on recovery, and suspend/resume on human approvals.
+`kasitek-agent-runtime` must run in-process with zero durable infrastructure (`LocalExecutionAdapter`) while preserving an exact step boundary so external durable backends (such as `execution-engine`) and crash-replay tests (`ReplayTestAdapter`) can record outcomes, avoid re-executing committed LLM/tool calls on recovery, and suspend/resume on human approvals.
 
 ## Options
 1. **Direct model/tool calls inside the loop with optional post-run hooks:** Simplest local code, but impossible to replay committed steps or suspend mid-run without rewriting the coordinator later.
@@ -25,7 +25,7 @@ Adopt **Option 2**:
 - **Side-Effect Boundary:** An external tool effect may complete before its outcome is committed by a backend; adapters must never promise exactly-once external side effects without idempotent tool providers or explicit reconciliation.
 
 ## Consequences
-- **Benefits:** One coordinator codebase supports zero-overhead local runs, deterministic crash-replay testing in CI, and future integration with `kasitek-execution-engine` without changing loop logic.
+- **Benefits:** One coordinator codebase supports zero-overhead local runs, deterministic crash-replay testing in CI, and future integration with `execution-engine` without changing loop logic.
 - **Costs:** Model and tool inputs/outputs crossing `step()` must remain JSON-serializable so durable adapters and `ReplayTestAdapter` can persist and replay them cleanly.
 
 ## Verification
