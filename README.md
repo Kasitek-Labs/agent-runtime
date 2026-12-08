@@ -4,11 +4,19 @@ An open-source, embeddable, zero-dependency ESM TypeScript library for executing
 
 > Status: **unreleased**. The package stays at `0.0.0` and `private` until the first end-to-end release. Internal phase labels are not public versions. Targets Node.js `>=24` and Bun using standard Web APIs in core (`fetch`, `AbortSignal`, `crypto`, `AsyncIterable`).
 
+> Repository: [`iamenochchirima/agent-runtime`](https://github.com/iamenochchirima/agent-runtime). The package name remains `kasitek-agent-runtime` until the first release; only the repository and checkout directory use the unprefixed name.
+
 ## Scope & Boundaries
 
 - **Embeddable library:** Pure ESM TypeScript package (`"type": "module"`) — zero runtime dependencies, zero HTTP server, zero database client, and zero mandatory external engine dependency.
 - **Host- & backend-agnostic:** Runs in-process via `LocalExecutionAdapter`, supports deterministic crash-replay and approval suspend/resume tests via `ReplayTestAdapter`, and delegates external durability behind `ExecutionAdapter`.
 - **Server layer:** Multi-tenancy, agent registry, conversations, REST/SSE APIs, and worker hosting live in [`agent-server`](../agent-server).
+
+## Related repositories
+
+- [`agent-server`](https://github.com/iamenochchirima/agent-server) — API/worker server that embeds this runtime.
+- [`execution-engine`](https://github.com/iamenochchirima/execution-engine) — durable execution backend for engine mode.
+- [`evals`](https://github.com/iamenochchirima/evals) — standalone evaluation harness for agents.
 
 ## Package Entrypoints
 
