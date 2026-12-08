@@ -3,7 +3,7 @@
 > Status: accepted (v0.1)
 
 ## Context
-`kasitek-agent-runtime` must run in-process with zero durable infrastructure (`LocalExecutionAdapter`) while preserving an exact step boundary so external durable backends (such as `execution-engine`) and crash-replay tests (`ReplayTestAdapter`) can record outcomes, avoid re-executing committed LLM/tool calls on recovery, and suspend/resume on human approvals.
+`agent-runtime` must run in-process with zero durable infrastructure (`LocalExecutionAdapter`) while preserving an exact step boundary so external durable backends (such as `execution-engine`) and crash-replay tests (`ReplayTestAdapter`) can record outcomes, avoid re-executing committed LLM/tool calls on recovery, and suspend/resume on human approvals.
 
 ## Options
 1. **Direct model/tool calls inside the loop with optional post-run hooks:** Simplest local code, but impossible to replay committed steps or suspend mid-run without rewriting the coordinator later.

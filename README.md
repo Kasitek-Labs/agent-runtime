@@ -4,8 +4,6 @@ An open-source, embeddable, zero-dependency ESM TypeScript library for executing
 
 > Status: **unreleased**. The package stays at `0.0.0` and `private` until the first end-to-end release. Internal phase labels are not public versions. Targets Node.js `>=24` and Bun using standard Web APIs in core (`fetch`, `AbortSignal`, `crypto`, `AsyncIterable`).
 
-> Repository: [`iamenochchirima/agent-runtime`](https://github.com/iamenochchirima/agent-runtime). The package name remains `kasitek-agent-runtime` until the first release; only the repository and checkout directory use the unprefixed name.
-
 ## Scope & Boundaries
 
 - **Embeddable library:** Pure ESM TypeScript package (`"type": "module"`) — zero runtime dependencies, zero HTTP server, zero database client, and zero mandatory external engine dependency.
@@ -20,21 +18,21 @@ An open-source, embeddable, zero-dependency ESM TypeScript library for executing
 
 ## Package Entrypoints
 
-- `kasitek-agent-runtime` — `createAgentRuntime`, `runAgent`, `streamAgent`, and core contracts
-- `kasitek-agent-runtime/contracts` — `RunState`, `RunEvent`, `ModelProviderPort`, `ToolPort`, `ExecutionAdapter`, and typed error classes
-- `kasitek-agent-runtime/adapters/local` — `createLocalExecutionAdapter`
-- `kasitek-agent-runtime/adapters/replay` — `createReplayTestAdapter`
-- `kasitek-agent-runtime/adapters/scripted-model` — `createScriptedModelAdapter`
-- `kasitek-agent-runtime/adapters/openai-fetch` — `createOpenAICompatibleFetchAdapter`
-- `kasitek-agent-runtime/adapters/openai-responses-fetch` — `createOpenAIResponsesFetchAdapter`
-- `kasitek-agent-runtime/adapters/anthropic-fetch` — `createAnthropicFetchAdapter`
-- `kasitek-agent-runtime/adapters/google-fetch` — `createGoogleGeminiFetchAdapter`
-- `kasitek-agent-runtime/adapters/providers` — `createMultiProviderModelAdapter` (25+ presets + custom provider router)
-- `kasitek-agent-runtime/adapters/memory` — `createInMemoryMemoryAdapter`, `createInMemoryKnowledgeAdapter`
-- `kasitek-agent-runtime/adapters/mcp` — `createMcpToolAdapter`
+- `agent-runtime` — `createAgentRuntime`, `runAgent`, `streamAgent`, and core contracts
+- `agent-runtime/contracts` — `RunState`, `RunEvent`, `ModelProviderPort`, `ToolPort`, `ExecutionAdapter`, and typed error classes
+- `agent-runtime/adapters/local` — `createLocalExecutionAdapter`
+- `agent-runtime/adapters/replay` — `createReplayTestAdapter`
+- `agent-runtime/adapters/scripted-model` — `createScriptedModelAdapter`
+- `agent-runtime/adapters/openai-fetch` — `createOpenAICompatibleFetchAdapter`
+- `agent-runtime/adapters/openai-responses-fetch` — `createOpenAIResponsesFetchAdapter`
+- `agent-runtime/adapters/anthropic-fetch` — `createAnthropicFetchAdapter`
+- `agent-runtime/adapters/google-fetch` — `createGoogleGeminiFetchAdapter`
+- `agent-runtime/adapters/providers` — `createMultiProviderModelAdapter` (25+ presets + custom provider router)
+- `agent-runtime/adapters/memory` — `createInMemoryMemoryAdapter`, `createInMemoryKnowledgeAdapter`
+- `agent-runtime/adapters/mcp` — `createMcpToolAdapter`
 - `createKnowledgeSearchTool` / `createRememberTool` — first-class agentic RAG and explicit memory tools
 - `resolveContextPolicy` — model-derived context budget and compaction thresholds
-- `kasitek-agent-runtime/adapters/telemetry` — `createOpenTelemetrySink` for host-supplied OTel tracers
+- `agent-runtime/adapters/telemetry` — `createOpenTelemetrySink` for host-supplied OTel tracers
 
 ## Context and budget defaults
 
