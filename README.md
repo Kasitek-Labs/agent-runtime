@@ -85,9 +85,9 @@ Use the Agent Runtime on its own or alongside these projects.
 
 | Project | Description |
 |---|---|
-| [Execution Engine](https://github.com/iamenochchirima/execution-engine) | Durable execution, scheduling, and workload management. |
-| [Agent Server](https://github.com/iamenochchirima/agent-server) | Deploy and manage agents through a standalone server. |
-| [Evals](https://github.com/iamenochchirima/evals) | Evaluate agent behaviour, reliability, and performance. |
+| [Execution Engine](https://github.com/Kasitek-Labs/execution-engine) | Durable execution, scheduling, and workload management. |
+| [Agent Server](https://github.com/Kasitek-Labs/agent-server) | Deploy and manage agents through a standalone server. |
+| [Evals](https://github.com/Kasitek-Labs/evals) | Evaluate agent behaviour, reliability, and performance. |
 
 ## Documentation
 
