@@ -1,12 +1,27 @@
 {
-  "name": "agent-runtime",
+  "name": "@kasitek/agent-runtime",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Embeddable, zero-dependency ESM TypeScript runtime for executing AI agents with explicit contracts, policy/budget enforcement, and pluggable execution adapters.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/iamenochchirima/agent-runtime.git"
+    "url": "git+https://github.com/iamenochchirima/agent-runtime.git"
+  },
+  "homepage": "https://github.com/iamenochchirima/agent-runtime#readme",
+  "bugs": {
+    "url": "https://github.com/iamenochchirima/agent-runtime/issues"
+  },
+  "keywords": [
+    "agent",
+    "ai",
+    "runtime",
+    "typescript",
+    "tool-calling",
+    "durable-execution"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "type": "module",
   "engines": {

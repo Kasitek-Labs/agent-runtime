@@ -25,25 +25,25 @@ try {
   );
   execFileSync("tar", ["-xzf", tgzPath, "-C", consumerDir], { stdio: "inherit" });
 
-  // Move extracted `package/` into node_modules/agent-runtime
-  const nmDir = path.join(consumerDir, "node_modules", "agent-runtime");
+  // Move extracted `package/` into node_modules/@kasitek/agent-runtime
+  const nmDir = path.join(consumerDir, "node_modules", "@kasitek/agent-runtime");
   fs.mkdirSync(path.dirname(nmDir), { recursive: true });
   fs.renameSync(path.join(consumerDir, "package"), nmDir);
 
   const checkScript = `
-    import * as root from "agent-runtime";
-    import * as contracts from "agent-runtime/contracts";
-    import { createLocalExecutionAdapter } from "agent-runtime/adapters/local";
-    import { createReplayTestAdapter } from "agent-runtime/adapters/replay";
-    import { createScriptedModelAdapter } from "agent-runtime/adapters/scripted-model";
-    import { createOpenAICompatibleFetchAdapter } from "agent-runtime/adapters/openai-fetch";
-    import { createOpenAIResponsesFetchAdapter } from "agent-runtime/adapters/openai-responses-fetch";
-    import { createAnthropicFetchAdapter } from "agent-runtime/adapters/anthropic-fetch";
-    import { createGoogleGeminiFetchAdapter } from "agent-runtime/adapters/google-fetch";
-    import { createMultiProviderModelAdapter } from "agent-runtime/adapters/providers";
-    import { createInMemoryMemoryAdapter, createInMemoryKnowledgeAdapter } from "agent-runtime/adapters/memory";
-    import { createMcpToolAdapter } from "agent-runtime/adapters/mcp";
-    import { FileAgentSessionStore, FileSessionRouteStore } from "agent-runtime/adapters/session-file";
+    import * as root from "@kasitek/agent-runtime";
+    import * as contracts from "@kasitek/agent-runtime/contracts";
+    import { createLocalExecutionAdapter } from "@kasitek/agent-runtime/adapters/local";
+    import { createReplayTestAdapter } from "@kasitek/agent-runtime/adapters/replay";
+    import { createScriptedModelAdapter } from "@kasitek/agent-runtime/adapters/scripted-model";
+    import { createOpenAICompatibleFetchAdapter } from "@kasitek/agent-runtime/adapters/openai-fetch";
+    import { createOpenAIResponsesFetchAdapter } from "@kasitek/agent-runtime/adapters/openai-responses-fetch";
+    import { createAnthropicFetchAdapter } from "@kasitek/agent-runtime/adapters/anthropic-fetch";
+    import { createGoogleGeminiFetchAdapter } from "@kasitek/agent-runtime/adapters/google-fetch";
+    import { createMultiProviderModelAdapter } from "@kasitek/agent-runtime/adapters/providers";
+    import { createInMemoryMemoryAdapter, createInMemoryKnowledgeAdapter } from "@kasitek/agent-runtime/adapters/memory";
+    import { createMcpToolAdapter } from "@kasitek/agent-runtime/adapters/mcp";
+    import { FileAgentSessionStore, FileSessionRouteStore } from "@kasitek/agent-runtime/adapters/session-file";
 
     if (typeof root.createAgentRuntime !== "function") throw new Error("Missing root.createAgentRuntime");
     if (typeof root.createDelegationTool !== "function") throw new Error("Missing root.createDelegationTool");
