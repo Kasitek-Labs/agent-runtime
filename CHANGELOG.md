@@ -7,14 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-- Renamed repository from `Kasitek-Labs/agent-runtime` to `Kasitek-Labs/runtime` and npm package from `@kasitek/agent-runtime` to `@kasitek/runtime`.
-
-## [0.1.0] - 2026-12-08
+## [0.1.0] - 2026-12-09
 
 ### Added
-- First public open-source release under Apache-2.0 (`Kasitek-Labs/agent-runtime`).
-- Zero-dependency ESM TypeScript runtime (`@kasitek/agent-runtime`) with explicit contracts, policy and budget enforcement, approvals, context management, multi-agent delegation/sessions, and pluggable execution, model, memory, MCP, and telemetry adapters.
+- First public open-source release of **KasiTek Runtime** (`Kasitek-Labs/runtime`) under Apache-2.0.
+- Zero-dependency ESM TypeScript runtime (`@kasitek/runtime`) with explicit contracts, policy and budget enforcement, approvals, context management, multi-agent delegation/sessions, and pluggable execution, model, memory, MCP, and telemetry adapters.
 - Automated CI and tag-triggered release workflow with tarball checksums and npm provenance publishing.
 
 [Unreleased]: https://github.com/Kasitek-Labs/runtime/compare/v0.1.0...HEAD
