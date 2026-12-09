@@ -1,12 +1,12 @@
-# Contributing to KasiTek Labs Agent Runtime
+# Contributing to KasiTek Runtime
 
-Thanks for your interest in contributing to **KasiTek Labs Agent Runtime**.
+Thanks for your interest in contributing to **KasiTek Runtime**.
 
 This project follows the [KasiTek Labs Code of Conduct](https://github.com/Kasitek-Labs/.github/blob/main/CODE_OF_CONDUCT.md).
 
 ## Finding something to work on
 
-- Browse open issues on the [contribute page](https://github.com/Kasitek-Labs/agent-runtime/contribute) (`good first issue` and `help wanted`).
+- Browse open issues on the [contribute page](https://github.com/Kasitek-Labs/runtime/contribute) (`good first issue` and `help wanted`).
 - For questions, architecture ideas, or larger proposals, start a thread in [KasiTek Labs Discussions](https://github.com/orgs/Kasitek-Labs/discussions) before writing a large PR.
 - Comment on an issue before starting work so efforts aren't duplicated.
 
@@ -15,8 +15,8 @@ This project follows the [KasiTek Labs Code of Conduct](https://github.com/Kasit
 Requires **Node.js 24+** and **pnpm 10+**.
 
 ```bash
-git clone https://github.com/Kasitek-Labs/agent-runtime.git
-cd agent-runtime
+git clone https://github.com/Kasitek-Labs/runtime.git
+cd runtime
 pnpm install
 pnpm build
 ```
