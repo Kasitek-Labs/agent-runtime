@@ -1,15 +1,15 @@
 {
-  "name": "@kasitek/agent-runtime",
+  "name": "@kasitek/runtime",
   "version": "0.1.0",
   "description": "Embeddable, zero-dependency ESM TypeScript runtime for executing AI agents with explicit contracts, policy/budget enforcement, and pluggable execution adapters.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Kasitek-Labs/agent-runtime.git"
+    "url": "git+https://github.com/Kasitek-Labs/runtime.git"
   },
-  "homepage": "https://github.com/Kasitek-Labs/agent-runtime#readme",
+  "homepage": "https://github.com/Kasitek-Labs/runtime#readme",
   "bugs": {
-    "url": "https://github.com/Kasitek-Labs/agent-runtime/issues"
+    "url": "https://github.com/Kasitek-Labs/runtime/issues"
   },
   "keywords": [
     "agent",

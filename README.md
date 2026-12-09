@@ -1,6 +1,6 @@
-# KasiTek Labs Agent Runtime
+# KasiTek Runtime
 
-A lightweight, open-source runtime for building and running AI agents and multi-agent systems.
+A lightweight, open-source TypeScript runtime for building and running AI agents and multi-agent systems.
 
 The runtime provides the core infrastructure for agent execution, including tool calling, context management, memory, and multi-agent orchestration. It is written in TypeScript, supports multiple model providers, and has zero runtime dependencies.
 
@@ -24,7 +24,7 @@ import {
   createAgentRuntime,
   createProviderModelAdapter,
   type ToolDefinition,
-} from "@kasitek/agent-runtime";
+} from "@kasitek/runtime";
 
 const runtime = createAgentRuntime({
   model: createProviderModelAdapter({
@@ -85,7 +85,7 @@ Use the Agent Runtime on its own or alongside these projects.
 
 | Project | Description |
 |---|---|
-| [Execution Engine](https://github.com/Kasitek-Labs/execution-engine) | Durable execution, scheduling, and workload management. |
+| [KasiTek Execution](https://github.com/Kasitek-Labs/execution) | Durable execution, scheduling, and workload management. |
 | [KasiTek Agents](https://github.com/Kasitek-Labs/agents) | Self-hostable platform for deploying, managing, and operating AI agents. |
 | [Evals](https://github.com/Kasitek-Labs/evals) | Evaluate agent behaviour, reliability, and performance. |
 

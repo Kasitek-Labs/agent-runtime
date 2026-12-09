@@ -72,13 +72,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Publish @kasitek/agent-runtime
+      - name: Publish @kasitek/runtime
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          if npm view "@kasitek/agent-runtime@${VERSION}" version >/dev/null 2>&1; then
-            echo "@kasitek/agent-runtime@${VERSION} is already published on npm; skipping."
+          if npm view "@kasitek/runtime@${VERSION}" version >/dev/null 2>&1; then
+            echo "@kasitek/runtime@${VERSION} is already published on npm; skipping."
             exit 0
           fi
           npm publish --provenance --access public
