@@ -50,6 +50,38 @@ try {
     throw new Error(`Generated app did not run as expected:\n${output}`);
   }
 
+  // Also verify the published bin survives packing (`npm create kasitek` uses it).
+  const createPackDir = path.join(tmpDir, "create-pack");
+  const createPkgDir = path.join(ROOT, "packages", "create-kasitek");
+  fs.mkdirSync(createPackDir);
+  execFileSync("npm", ["pack", "--pack-destination", createPackDir, "--ignore-scripts"], {
+    cwd: createPkgDir,
+    encoding: "utf8",
+  });
+  const createTgzName = fs.readdirSync(createPackDir).find((file) => file.endsWith(".tgz"));
+  if (!createTgzName) {
+    throw new Error(`npm pack did not produce a .tgz in ${createPackDir}`);
+  }
+  const binConsumerDir = path.join(tmpDir, "bin-consumer");
+  fs.mkdirSync(binConsumerDir);
+  fs.writeFileSync(
+    path.join(binConsumerDir, "package.json"),
+    JSON.stringify({ name: "bin-consumer", private: true }, null, 2),
+  );
+  execFileSync(
+    "npm",
+    ["install", "--no-audit", "--no-fund", "--ignore-scripts", path.join(createPackDir, createTgzName)],
+    { cwd: binConsumerDir, stdio: "inherit" },
+  );
+  const binPath = path.join(binConsumerDir, "node_modules", ".bin", "create-kasitek");
+  if (!fs.existsSync(binPath)) {
+    throw new Error("create-kasitek bin missing after install (bin field stripped during pack?)");
+  }
+  execFileSync(binPath, ["bin-demo-agent"], { cwd: binConsumerDir, stdio: "inherit" });
+  if (!fs.existsSync(path.join(binConsumerDir, "bin-demo-agent", "package.json"))) {
+    throw new Error("create-kasitek bin did not scaffold an app");
+  }
+
   console.log(`verify-create: OK (${tgzName})`);
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
