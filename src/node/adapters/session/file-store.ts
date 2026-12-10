@@ -80,6 +80,9 @@ async function writeJson(filePath: string, data: SessionFile): Promise<void> {
  * File-backed durable store for embedded/local deployments and server reference
  * implementations. One JSON document per store; writes are atomic renames and
  * serialized per path so a restart sees a consistent snapshot.
+ *
+ * @experimental Node.js reference implementation; the on-disk format may
+ * change in a minor release.
  */
 export class FileAgentSessionStore implements AgentSessionStore {
   private readonly filePath: string;
@@ -167,6 +170,7 @@ export class FileAgentSessionStore implements AgentSessionStore {
   }
 }
 
+/** @experimental See {@link FileAgentSessionStore}. */
 export class FileSessionRouteStore implements SessionRouteStore {
   private readonly filePath: string;
 
