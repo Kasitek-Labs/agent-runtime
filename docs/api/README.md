@@ -208,6 +208,8 @@ The full union also covers step, turn, message, retry, timeout, steering, follow
 
 Errors are exported from `@kasitek/runtime/contracts` and the package root. The most relevant are `TerminalRunError` (non-retryable run failure), `StateTransitionError` (invalid lifecycle transition), and `ApprovalSuspensionSignal` (internal suspension signal). Runtime-level terminal errors are reported as `Failed` outcomes with a `code`, `message`, and `retryable` flag; ordinary tool failures are returned to the model as tool results.
 
+Every code the runtime can emit is listed in `ERROR_CODE_REGISTRY` (exported from the package root and `@kasitek/runtime/contracts`), with its default `retryable` flag, meaning, and the version it appeared in. Lookup helper: `getErrorCodeInfo(code)`. Policy: codes are never reused for a different meaning or removed within a major line; additions are safe in minor releases.
+
 ## Versioning
 
 The package follows semantic versioning. While the major version is `0`, minor releases may include breaking API changes. Pin an exact version in production:

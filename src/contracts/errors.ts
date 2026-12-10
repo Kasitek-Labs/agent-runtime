@@ -127,3 +127,52 @@ export class ResumeStateError extends RuntimeError {
   }
 }
 
+
+/**
+ * Registry of every error code the runtime can emit.
+ *
+ * Policy: a code, once published, is never reused for a different meaning
+ * and never removed within a major line. Removal happens only in a major
+ * release, after deprecation. Additive entries are safe in minor releases.
+ * `since` records the first version each code appeared in.
+ */
+export interface ErrorCodeInfo {
+  /** Default retryable flag for errors carrying this code. */
+  retryable: boolean;
+  /** Human-readable meaning of the code. */
+  description: string;
+  /** First runtime version that emitted this code. */
+  since: string;
+}
+
+export const ERROR_CODE_REGISTRY = {
+  APPROVAL_SUSPENDED: { retryable: false, description: "Run suspended waiting for human approval", since: "0.1.0" },
+  BUDGET_EXCEEDED: { retryable: false, description: "Run exceeded its cost/token/time budget", since: "0.1.0" },
+  CONTEXT_WINDOW_EXCEEDED: { retryable: true, description: "Context exceeded the model's window", since: "0.1.0" },
+  HANDOFF_LOOP: { retryable: false, description: "Agents handed off in a loop", since: "0.1.0" },
+  HANDOFF_REQUESTED: { retryable: false, description: "Agent requested a handoff to another agent", since: "0.1.0" },
+  INVALID_STATE_TRANSITION: { retryable: false, description: "Illegal run-state transition attempted", since: "0.1.0" },
+  MAILBOX_FULL: { retryable: false, description: "Agent session mailbox is full", since: "0.1.0" },
+  MODEL_RETRY_EXHAUSTED: { retryable: true, description: "Model retries exhausted", since: "0.1.0" },
+  OUTPUT_VALIDATION_FAILED: { retryable: false, description: "Model output failed schema validation", since: "0.1.0" },
+  POLICY_VIOLATION: { retryable: false, description: "Operation denied by policy", since: "0.1.0" },
+  REPLAY_CRASH_INJECTED: { retryable: true, description: "Simulated crash injected by the replay test adapter", since: "0.1.0" },
+  RESUME_STATE_INVALID: { retryable: false, description: "Resume requested from invalid run state", since: "0.1.0" },
+  RETRYABLE_OPERATION_ERROR: { retryable: true, description: "Operation failed in a retryable way", since: "0.1.0" },
+  RUN_CANCELLED: { retryable: false, description: "Run was cancelled", since: "0.1.0" },
+  SESSION_LIMIT_EXCEEDED: { retryable: false, description: "Agent session limit exceeded", since: "0.1.0" },
+  TERMINAL_RUN_ERROR: { retryable: false, description: "Unrecoverable run failure", since: "0.1.0" },
+  TOOL_EXECUTION_ERROR: { retryable: false, description: "Tool executed but failed in a model-correctable way", since: "0.1.0" },
+  UNKNOWN_SESSION: { retryable: false, description: "Referenced session does not exist", since: "0.1.0" },
+  VALIDATION_ERROR: { retryable: false, description: "Input or configuration failed validation", since: "0.1.0" },
+  A2A_TASK_FAILED: { retryable: false, description: "Remote A2A task reported failure", since: "0.1.0" },
+  UNEXPECTED_TERMINATION: { retryable: false, description: "Agent loop exited unexpectedly", since: "0.1.0" },
+} as const satisfies Record<string, ErrorCodeInfo>;
+
+/** Every error code the runtime can emit. */
+export type ErrorCode = keyof typeof ERROR_CODE_REGISTRY;
+
+/** Look up registry metadata for an error code, if registered. */
+export function getErrorCodeInfo(code: string): ErrorCodeInfo | undefined {
+  return (ERROR_CODE_REGISTRY as Record<string, ErrorCodeInfo>)[code];
+}
