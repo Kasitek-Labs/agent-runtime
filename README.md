@@ -69,7 +69,7 @@ if (result.status === "Completed") {
 ## Start from a template
 
 ```bash
-npm create kasitek@latest my-agent
+npm create kasitek-runtime@latest my-agent
 cd my-agent
 npm install
 npm run dev
