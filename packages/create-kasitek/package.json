@@ -1,0 +1,35 @@
+{
+  "name": "create-kasitek",
+  "version": "0.1.0",
+  "description": "Scaffold a KasiTek Runtime agent",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "create-kasitek": "./index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "template",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kasitek-Labs/runtime.git",
+    "directory": "packages/create-kasitek"
+  },
+  "keywords": [
+    "kasitek",
+    "agent",
+    "ai",
+    "runtime",
+    "starter",
+    "template"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

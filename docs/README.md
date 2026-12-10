@@ -1,9 +1,14 @@
 # Agent Runtime documentation
 
-> Proposed architecture v0.1 — design baseline, not an implementation or benchmark claim.
+Reference and architecture documentation for `@kasitek/runtime` v0.1.0.
 
-Start with system context and component architecture, then the execution flow and lifecycle. The diagrams are supporting views; these pages document responsibilities, invariants, trade-offs and validation.
+New to the runtime? Start with the [quickstart](guides/quickstart.md) and the [API reference](api/README.md). For internals, start with system context and component architecture, then the execution flow and lifecycle. The diagrams are supporting views; these pages document responsibilities, invariants, trade-offs and validation.
 
+## Using the runtime
+
+- [Quickstart](guides/quickstart.md)
+- [API reference](api/README.md)
+- [Examples](../examples/README.md)
 
 ## Architecture
 
