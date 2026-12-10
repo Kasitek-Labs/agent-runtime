@@ -37,6 +37,7 @@ import {
   type ApprovalReviewer,
   type UsageMetrics,
   systemRunSource,
+  EVENT_SCHEMA_VERSION,
 } from "../contracts/index.js";
 import { computeCostUsd, createSecretRedactor, type SecretRedactor } from "../policy/index.js";
 import { authorizeTool } from "../policy/policy-engine.js";
@@ -304,7 +305,7 @@ export function createRunSession(params: {
     now: () => source.now(),
     newId: (prefix) => source.id(prefix),
     emit(event) {
-      params.onEvent?.(event);
+      params.onEvent?.({ schemaVersion: EVENT_SCHEMA_VERSION, ...event });
     },
     registerTools(tools: readonly ToolDefinition[]): readonly string[] {
       const maxLoadedTools = Math.max(1, session.agent.limits?.maxLoadedTools ?? 20);

@@ -1,4 +1,4 @@
-import type { RunEvent } from "../contracts/index.js";
+import { EVENT_SCHEMA_VERSION, type RunEvent } from "../contracts/index.js";
 
 /**
  * Drop control-plane events before they reach an end-user surface.
@@ -8,7 +8,9 @@ import type { RunEvent } from "../contracts/index.js";
  */
 export function toPublicRunEvent(event: RunEvent): RunEvent | undefined {
   if ("internal" in event && event.internal === true) return undefined;
-  return event;
+  return event.schemaVersion === undefined
+    ? { ...event, schemaVersion: EVENT_SCHEMA_VERSION }
+    : event;
 }
 
 export function toPublicRunEvents(events: Iterable<RunEvent>): RunEvent[] {
