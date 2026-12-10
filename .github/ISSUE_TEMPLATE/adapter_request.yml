@@ -1,0 +1,32 @@
+name: New adapter / provider request
+description: Request support for a new model provider or adapter
+title: "feat: new adapter — "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: provider
+    attributes:
+      label: Provider / service
+      placeholder: "e.g. Mistral, Cohere, a self-hosted OpenAI-compatible server"
+    validations:
+      required: true
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Wire protocol
+      options:
+        - OpenAI-compatible chat completions
+        - OpenAI Responses API
+        - Anthropic Messages API
+        - Google Gemini API
+        - Custom protocol
+  - type: input
+    id: docs
+    attributes:
+      label: API documentation link
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why is this needed?
+    validations:
+      required: true
