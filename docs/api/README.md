@@ -150,7 +150,13 @@ Every outcome includes `runId`, `counters`, and the current `state`. Counters tr
 
 ## Events
 
-`RunEvent` is a discriminated union. Commonly consumed events:
+`RunEvent` is a discriminated union. Every emitted event is stamped with
+`schemaVersion` (`EVENT_SCHEMA_VERSION`, currently `1`). Within a version,
+changes are additive only (new optional fields/variants); removing or
+renaming fields/variants bumps the version. If you persist events, record
+the version alongside them.
+
+Commonly consumed events:
 
 | Event | Payload |
 |---|---|

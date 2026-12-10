@@ -21,7 +21,17 @@ export type PauseReason =
   | "approval"
   | "crash";
 
-export type RunEvent =
+/**
+ * Version of the public `RunEvent` shapes.
+ *
+ * Policy: within a version, changes are additive only (new optional fields,
+ * new variants). Removing or renaming a field/variant, or changing a field's
+ * meaning, requires bumping this version. Consumers that persist events
+ * should record the version alongside them and branch on it when reading.
+ */
+export const EVENT_SCHEMA_VERSION = 1;
+
+type RunEventBase =
   | {
       type: "run.started";
       runId: string;
@@ -446,6 +456,13 @@ export type RunEvent =
       reason: string;
       counters: RunCounters;
     };
+
+/**
+ * A public run event. `schemaVersion` is stamped at emission time with
+ * {@link EVENT_SCHEMA_VERSION}; it is optional in the type so events
+ * constructed by hand (tests, adapters) remain valid without it.
+ */
+export type RunEvent = RunEventBase & { schemaVersion?: number };
 
 export type RunOutcome =
   | {
