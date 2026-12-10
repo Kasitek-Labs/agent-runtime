@@ -228,6 +228,10 @@ export class A2AAgentSessionHandle implements AgentSessionHandle {
   }
 }
 
+/**
+ * @experimental Session transport over the A2A protocol. The wire mapping may
+ * change in a minor release; pin exact versions if you depend on it.
+ */
 export class A2AAgentSessionPort implements AgentSessionPort {
   readonly transport: A2ATransport;
   readonly pollIntervalMs: number;
@@ -329,6 +333,7 @@ export class A2AAgentSessionPort implements AgentSessionPort {
   }
 }
 
+/** @experimental See {@link A2AAgentSessionPort}. */
 export function createA2AAgentSessionPort(
   options: A2AAgentSessionPortOptions,
 ): A2AAgentSessionPort {
