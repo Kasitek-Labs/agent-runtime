@@ -1,0 +1,26 @@
+name: Bench
+
+on:
+  schedule:
+    # Nightly 04:00 UTC — regression gate + informational context/session benches.
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Regression gate (vs docs/benchmarks-baseline.json)
+        run: node scripts/bench-regression.mjs
+      - name: Context + session benches (informational)
+        run: |
+          pnpm bench:context
+          pnpm bench:sessions
