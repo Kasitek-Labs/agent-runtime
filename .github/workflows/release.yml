@@ -96,14 +96,14 @@ jobs:
         with:
           node-version: 24
           registry-url: "https://registry.npmjs.org"
-      - name: Publish create-kasitek
-        working-directory: packages/create-kasitek
+      - name: Publish create-kasitek-runtime
+        working-directory: packages/create-kasitek-runtime
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          if npm view "create-kasitek@${VERSION}" version >/dev/null 2>&1; then
-            echo "create-kasitek@${VERSION} is already published on npm; skipping."
+          if npm view "create-kasitek-runtime@${VERSION}" version >/dev/null 2>&1; then
+            echo "create-kasitek-runtime@${VERSION} is already published on npm; skipping."
             exit 0
           fi
           npm publish --provenance --access public

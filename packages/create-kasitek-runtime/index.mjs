@@ -10,13 +10,13 @@ const positional = rawArgs.filter((arg) => !arg.startsWith("-"));
 
 if (rawArgs.includes("--help") || rawArgs.includes("-h")) {
   console.log(`
-Usage: npm create kasitek@latest [target-directory]
+Usage: npm create kasitek-runtime@latest [target-directory]
 
 Scaffolds a KasiTek Runtime agent into target-directory (default: my-agent).
 
 Options:
   -h, --help     Show this help
-  -v, --version  Print the create-kasitek version
+  -v, --version  Print the create-kasitek-runtime version
 `);
   process.exit(0);
 }
