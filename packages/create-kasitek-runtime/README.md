@@ -1,9 +1,9 @@
-# create-kasitek
+# create-kasitek-runtime
 
 Scaffold a [KasiTek Runtime](https://github.com/Kasitek-Labs/runtime) agent.
 
 ```bash
-npm create kasitek@latest my-agent
+npm create kasitek-runtime@latest my-agent
 cd my-agent
 npm install
 npm run dev

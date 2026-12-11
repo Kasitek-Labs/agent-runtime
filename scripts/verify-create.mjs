@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const CLI = path.join(ROOT, "packages", "create-kasitek", "index.mjs");
+const CLI = path.join(ROOT, "packages", "create-kasitek-runtime", "index.mjs");
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kasitek-create-"));
 
 try {
@@ -50,9 +50,9 @@ try {
     throw new Error(`Generated app did not run as expected:\n${output}`);
   }
 
-  // Also verify the published bin survives packing (`npm create kasitek` uses it).
+  // Also verify the published bin survives packing (`npm create kasitek-runtime` uses it).
   const createPackDir = path.join(tmpDir, "create-pack");
-  const createPkgDir = path.join(ROOT, "packages", "create-kasitek");
+  const createPkgDir = path.join(ROOT, "packages", "create-kasitek-runtime");
   fs.mkdirSync(createPackDir);
   execFileSync("npm", ["pack", "--pack-destination", createPackDir, "--ignore-scripts"], {
     cwd: createPkgDir,
@@ -73,13 +73,13 @@ try {
     ["install", "--no-audit", "--no-fund", "--ignore-scripts", path.join(createPackDir, createTgzName)],
     { cwd: binConsumerDir, stdio: "inherit" },
   );
-  const binPath = path.join(binConsumerDir, "node_modules", ".bin", "create-kasitek");
+  const binPath = path.join(binConsumerDir, "node_modules", ".bin", "create-kasitek-runtime");
   if (!fs.existsSync(binPath)) {
-    throw new Error("create-kasitek bin missing after install (bin field stripped during pack?)");
+    throw new Error("create-kasitek-runtime bin missing after install (bin field stripped during pack?)");
   }
   execFileSync(binPath, ["bin-demo-agent"], { cwd: binConsumerDir, stdio: "inherit" });
   if (!fs.existsSync(path.join(binConsumerDir, "bin-demo-agent", "package.json"))) {
-    throw new Error("create-kasitek bin did not scaffold an app");
+    throw new Error("create-kasitek-runtime bin did not scaffold an app");
   }
 
   console.log(`verify-create: OK (${tgzName})`);

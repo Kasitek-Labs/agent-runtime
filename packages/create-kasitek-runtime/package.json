@@ -1,11 +1,11 @@
 {
-  "name": "create-kasitek",
+  "name": "create-kasitek-runtime",
   "version": "0.1.0",
   "description": "Scaffold a KasiTek Runtime agent",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
-    "create-kasitek": "index.mjs"
+    "create-kasitek-runtime": "index.mjs"
   },
   "files": [
     "index.mjs",
@@ -19,7 +19,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Kasitek-Labs/runtime.git",
-    "directory": "packages/create-kasitek"
+    "directory": "packages/create-kasitek-runtime"
   },
   "keywords": [
     "kasitek",

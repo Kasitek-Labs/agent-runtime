@@ -177,7 +177,10 @@ export interface AgentDefinition {
   prepareStep?: PrepareStepHook;
   stopWhen?: StopWhen;
   unauthorizedToolMode?: UnauthorizedToolMode;
-  /** @deprecated Use context. */
+  /**
+   * @deprecated Since 0.1.0; scheduled for removal in 1.0.0.
+   * Use `AgentDefinition.context` (`ContextPolicy`) instead.
+   */
   compaction?: CompactionConfig;
   redaction?: RedactionConfig;
   metadata?: JsonObject;

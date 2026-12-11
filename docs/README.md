@@ -29,6 +29,7 @@ New to the runtime? Start with the [quickstart](guides/quickstart.md) and the [A
 
 ## Verification
 
+- [Benchmarks](benchmarks.md) — published baseline numbers, methodology, and the nightly regression gate
 - [Verification](verification/test-strategy.md)
 
 ## Decisions

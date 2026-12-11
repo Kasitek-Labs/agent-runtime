@@ -69,7 +69,7 @@ if (result.status === "Completed") {
 ## Start from a template
 
 ```bash
-npm create kasitek@latest my-agent
+npm create kasitek-runtime@latest my-agent
 cd my-agent
 npm install
 npm run dev
@@ -104,6 +104,7 @@ All examples except `cli.mjs --live` use the scripted model adapter and run offl
 - [Quickstart](docs/guides/quickstart.md) — install, first run, tools, streaming, approvals, delegation, and durable execution.
 - [API reference](docs/api/README.md) — runtime methods, agent and tool contracts, run outcomes, events, and adapters.
 - [Architecture](docs/README.md) — component design, execution lifecycle, and decision records.
+- [Benchmarks](docs/benchmarks.md) — published baseline numbers with methodology and a nightly regression gate.
 - [Security policy](SECURITY.md)
 
 ## Development
