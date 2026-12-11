@@ -1,0 +1,23 @@
+name: Compat Smoke (published packages)
+
+on:
+  schedule:
+    # Nightly 03:00 UTC — catches registry/published-artifact breakage within a day.
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  compat-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Published-package compatibility smoke
+        run: node scripts/compat-smoke.mjs
+      - name: GHCR images are anonymously pullable
+        run: |
+          docker manifest inspect ghcr.io/kasitek-labs/agents:latest >/dev/null
+          docker manifest inspect ghcr.io/kasitek-labs/execution:latest >/dev/null
+          echo "GHCR manifest check: OK"

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Public events now carry `schemaVersion` (`EVENT_SCHEMA_VERSION`, currently 1). Additive within a version; breaking shape changes bump the version.
+- Error codes are registered in `ERROR_CODE_REGISTRY` with retryable flags and a stability policy (never reused/removed within a major line).
+
+### Deprecated
+- `AgentDefinition.compaction` and `CompactionConfig` — use `AgentDefinition.context` (`ContextPolicy`). Scheduled for removal in 1.0.0.
+- `RunLimits.maxCallsPerTool` — no longer enforced (loop protection uses repeated-call fingerprints). Removal in 1.0.0.
+- `RunLimits.contextMaxTokens` — use `context.contextWindow` / `context.overrideTokens`. Removal in 1.0.0.
+
+### Experimental
+- A2A session transport (`A2AAgentSessionPort`), file-backed session stores, and the replay test adapter are marked `@experimental`; their wire/on-disk formats may change in minor releases.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added

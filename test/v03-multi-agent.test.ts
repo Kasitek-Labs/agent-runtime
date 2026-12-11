@@ -151,7 +151,7 @@ describe("v0.3 multi-agent sessions", () => {
     }).run(parent, { prompt: "go" });
     expect(result.status).toBe("Completed");
     if (result.status === "Completed") expect(result.output).toBe("parent final");
-    expect(port.list()).resolves.toHaveLength(1);
+    await expect(port.list()).resolves.toHaveLength(1);
   });
 
   it("hands off conversation ownership with a generated transfer tool", async () => {

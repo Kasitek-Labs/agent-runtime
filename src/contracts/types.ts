@@ -48,8 +48,9 @@ export interface RunLimits {
   maxTurns?: number;
   maxToolCalls?: number;
   /**
-   * @deprecated Per-tool-name caps are no longer enforced. Loop protection uses
-   * repeated-call fingerprints. Kept for config compatibility.
+   * @deprecated Since 0.1.0; scheduled for removal in 1.0.0. Per-tool-name caps
+   * are not enforced — loop protection uses repeated-call fingerprints.
+   * Kept in 0.x for config compatibility.
    */
   maxCallsPerTool?: number;
   /** Maximum number of catalog tools that can be loaded in one run. Defaults to 20. */
@@ -61,7 +62,10 @@ export interface RunLimits {
   maxOutputTokens?: number;
   maxTotalTokens?: number;
   maxCostUsd?: number;
-  /** @deprecated Use AgentDefinition.context.contextWindow or context.overrideTokens. */
+  /**
+   * @deprecated Since 0.1.0; scheduled for removal in 1.0.0.
+   * Use `AgentDefinition.context.contextWindow` or `context.overrideTokens`.
+   */
   contextMaxTokens?: number;
 }
 
@@ -118,7 +122,11 @@ export interface CompactionSummarizerContext {
   toMessageId: string;
 }
 
-/** @deprecated Use ContextPolicy. Kept for v0.1 compatibility. */
+/**
+ * @deprecated Since 0.1.0; scheduled for removal in 1.0.0 together with
+ * `AgentDefinition.compaction`. Use {@link ContextPolicy} instead.
+ * Kept in 0.x for compatibility.
+ */
 export interface CompactionConfig {
   enabled?: boolean;
   toolOutputMaxTokens?: number;

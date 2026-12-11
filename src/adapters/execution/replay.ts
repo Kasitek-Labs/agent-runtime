@@ -110,6 +110,10 @@ export class ReplayTestAdapter implements ExecutionAdapter {
   }
 }
 
+/**
+ * @experimental Deterministic replay adapter for tests. Behaviour and
+ * crash-injection hooks may change in a minor release.
+ */
 export function createReplayTestAdapter(
   options?: ReplayTestAdapterOptions,
 ): ReplayTestAdapter {
